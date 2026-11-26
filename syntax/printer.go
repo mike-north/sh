@@ -1739,15 +1739,15 @@ func (e *extraIndenter) WriteByte(b byte) error {
 		e.bufWriter.WriteByte('\t')
 	}
 	e.bufWriter.WriteByte(tabwriter.Escape)
-	e.writeEscapingTabs(trimmed)
+	e.writeEscapingControls(trimmed)
 	e.curLine = e.curLine[:0]
 	return nil
 }
 
-// writeEscapingTabs writes a line, wrapping literal HT/VT/FF outside an existing
+// writeEscapingControls writes a line, wrapping literal HT/VT/FF outside an existing
 // escape sequence in [tabwriter.Escape] so that the tabwriter treats it as
 // literal content rather than a column separator turned into spaces.
-func (e *extraIndenter) writeEscapingTabs(line []byte) {
+func (e *extraIndenter) writeEscapingControls(line []byte) {
 	escaped := false
 	for _, b := range line {
 		switch b {
