@@ -523,6 +523,8 @@ type Parser struct {
 
 	hdocStops [][]byte // stack of end words for open heredocs
 
+	hdocClosePos Pos // position of the last closing heredoc word
+
 	parsingDoc bool // true if using [Parser.Document]
 
 	// openNodes tracks how many entire statements, words, or expressions
@@ -617,6 +619,7 @@ func (p *Parser) reset() {
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
 	p.hdocStops = nil
+	p.hdocClosePos = Pos{}
 	p.parsingDoc = false
 	p.openBquotes = 0
 	p.openBquoteDbls = 0
@@ -820,6 +823,8 @@ func (p *Parser) doHeredocs() {
 		}
 		if stop := p.hdocStops[len(p.hdocStops)-1]; stop != nil {
 			p.posErr(r.Pos(), "unclosed here-document %#q", stop)
+		} else {
+			r.ClosePos = p.hdocClosePos
 		}
 		p.hdocStops = p.hdocStops[:len(p.hdocStops)-1]
 	}

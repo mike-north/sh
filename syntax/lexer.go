@@ -1224,9 +1224,15 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	for p.quote == hdocBodyTabs && r == '\t' {
 		r = p.rune()
 	}
-	lStart := len(p.litBs) - 1
+	lStart := len(p.litBs) - p.w
+	atLineStart := true
+	var lPos Pos
 	stop := p.hdocStops[len(p.hdocStops)-1]
 	for ; ; r = p.rune() {
+		if atLineStart {
+			lPos = p.nextPos()
+			atLineStart = false
+		}
 		switch r {
 		case escNewl, '$':
 			p.val = p.endLit()
@@ -1261,6 +1267,9 @@ func (p *Parser) advanceLitHdoc(r rune) {
 					if p.val == "" {
 						p.tok = _Newl
 					}
+					if stop != nil {
+						p.hdocClosePos = lPos
+					}
 					p.hdocStops[len(p.hdocStops)-1] = nil
 					return
 				}
@@ -1272,6 +1281,7 @@ func (p *Parser) advanceLitHdoc(r rune) {
 				p.rune()
 			}
 			lStart = len(p.litBs)
+			atLineStart = true
 		}
 	}
 }
@@ -1289,6 +1299,7 @@ func (p *Parser) quotedHdocWord() *Word {
 			r = p.rune()
 		}
 		lStart := len(p.litBs) - p.w
+		lPos := p.nextPos()
 	runeLoop:
 		for {
 			switch r {
@@ -1313,6 +1324,7 @@ func (p *Parser) quotedHdocWord() *Word {
 			line = line[:len(line)-1] // minus \n
 		}
 		if bytes.Equal(line, stop) {
+			p.hdocClosePos = lPos
 			p.hdocStops[len(p.hdocStops)-1] = nil
 			val := p.endLit()[:lStart]
 			if val == "" {
