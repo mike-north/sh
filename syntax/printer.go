@@ -1054,36 +1054,10 @@ func (p *Printer) word(w *Word) {
 	p.wantSpace = spaceRequired
 }
 
+// unquotedWord prints a heredoc's closing word using the parser's quote removal.
 func (p *Printer) unquotedWord(w *Word) {
-	for _, wp := range w.Parts {
-		switch wp := wp.(type) {
-		case *SglQuoted:
-			p.writeLit(wp.Value)
-		case *DblQuoted:
-			p.wordParts(wp.Parts, true)
-		case *Lit:
-			// Quote removal must preserve the delimiter's literal VT and FF,
-			// just as writeLit preserves them in the opening word. Nested <<-
-			// printers leave escaping to extraIndenter after stripping tabs.
-			_, nested := p.w.(*extraIndenter)
-			escape := !nested && strings.ContainsAny(wp.Value, "\v\f")
-			if escape {
-				p.w.WriteByte(tabwriter.Escape)
-			}
-			for i := 0; i < len(wp.Value); i++ {
-				if b := wp.Value[i]; b == '\\' {
-					if i++; i < len(wp.Value) {
-						p.w.WriteByte(wp.Value[i])
-					}
-				} else {
-					p.w.WriteByte(b)
-				}
-			}
-			if escape {
-				p.w.WriteByte(tabwriter.Escape)
-			}
-		}
-	}
+	stop, _ := unquotedWordBytes(w)
+	p.writeLit(string(stop))
 }
 
 func (p *Printer) wordJoin(ws []*Word) {
