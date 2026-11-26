@@ -161,6 +161,9 @@ func (p *Printer) Print(w io.Writer, node Node) error {
 	}
 	p.flushHeredocs()
 	p.flushComments()
+	if p.err != nil {
+		return p.err
+	}
 
 	// flush the writers
 	if err := p.w.Flush(); err != nil {
@@ -271,6 +274,7 @@ type Printer struct {
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs []*Redirect
+	err          error
 
 	// used when printing <<- heredocs with tab indentation
 	tabsPrinter *Printer
@@ -289,6 +293,7 @@ func (p *Printer) reset() {
 	p.levelIncs = p.levelIncs[:0]
 	p.nestedBinary = false
 	p.pendingHdocs = p.pendingHdocs[:0]
+	p.err = nil
 }
 
 func (p *Printer) spaces(n uint) {
@@ -516,7 +521,10 @@ func (p *Printer) flushHeredocs() {
 
 					line: r.Hdoc.Pos().Line(),
 				}
-				p.tabsPrinter.wordParts(r.Hdoc.Parts, true)
+				p.tabsPrinter.hdocBody(r)
+				if p.err == nil {
+					p.err = p.tabsPrinter.err
+				}
 			}
 			p.indent()
 			p.unquotedWord(r.Word)
@@ -531,7 +539,7 @@ func (p *Printer) flushHeredocs() {
 				p.w = e.sink()
 			}
 			if r.Hdoc != nil {
-				p.wordParts(r.Hdoc.Parts, true)
+				p.hdocBody(r)
 			}
 			p.unquotedWord(r.Word)
 			p.w = w
@@ -546,6 +554,37 @@ func (p *Printer) flushHeredocs() {
 	p.level = newLevel
 	p.pendingComments = coms
 	p.mustNewline = true
+}
+
+// hdocBody prints a heredoc's body, ending it with a newline if it lacks one,
+// as the parser ends a heredoc at EOF or a closing backquote.
+func (p *Printer) hdocBody(r *Redirect) {
+	parts := r.Hdoc.Parts
+	if len(parts) == 0 {
+		return
+	}
+	lit, isLit := parts[0].(*Lit)
+	if _, quoted, _ := unquotedWordBytes(r.Word); quoted && isLit && len(parts) == 1 {
+		// Backslashes are literal here, so print the body as-is,
+		// as [Printer.wordPart] would escape a trailing backslash.
+		p.writeLit(lit.Value)
+	} else {
+		p.wordParts(parts, true)
+	}
+	if hdocNeedsNewline(r) {
+		p.w.WriteByte('\n')
+		p.line++
+	}
+}
+
+// hdocNeedsNewline reports whether a heredoc's body was cut short
+// in the middle of a line, by EOF or by a closing backquote.
+func hdocNeedsNewline(r *Redirect) bool {
+	if r.Hdoc == nil || r.ClosePos.IsValid() {
+		return false
+	}
+	lit, ok := r.Hdoc.Parts[len(r.Hdoc.Parts)-1].(*Lit)
+	return !ok || !strings.HasSuffix(lit.Value, "\n")
 }
 
 // newline prints between zero and two newlines.
@@ -1056,7 +1095,13 @@ func (p *Printer) word(w *Word) {
 
 // unquotedWord prints a heredoc's closing word using the parser's quote removal.
 func (p *Printer) unquotedWord(w *Word) {
-	stop, _ := unquotedWordBytes(w)
+	stop, _, err := unquotedWordBytes(w)
+	if err != nil {
+		if p.err == nil {
+			p.err = err
+		}
+		return
+	}
 	p.writeLit(string(stop))
 }
 
