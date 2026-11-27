@@ -6,6 +6,7 @@ package syntax
 import (
 	"bytes"
 	"io"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -54,6 +55,14 @@ func bquoteEscaped(b byte) bool {
 	return false
 }
 
+func dquoteEscaped(b byte) bool {
+	switch b {
+	case '$', '`', '"', '\\':
+		return true
+	}
+	return false
+}
+
 // Sentinel rune values used by [Parser.rune]. They are above [utf8.MaxRune]
 // so that they can never collide with runes decoded from the input.
 const (
@@ -90,6 +99,12 @@ retry:
 			p.col++
 			goto retry
 		case '\r':
+			p.readCRs++
+			if p.r == '\\' && (p.litBs == nil || !p.litKeepCR) {
+				// Formatting can move an escaped bare CR up against a
+				// newline, where it would be consumed as a continuation.
+				p.unquotedEscapedCR = true
+			}
 			if p.peek() == '\n' { // \r\n turns into \n
 				p.crlf = true
 				if p.litBs != nil && p.litKeepCR {
@@ -114,6 +129,7 @@ retry:
 				p.w, p.r = 1, escNewl
 				return escNewl
 			} else if p1, p2 := p.peekTwo(); p1 == '\r' && p2 == '\n' { // \\\r\n turns into \\\n
+				p.readCRs++
 				p.crlf = true
 				p.col++
 				p.bsp += 2
@@ -257,6 +273,31 @@ func (p *Parser) keepQuotedCR() bool {
 	return p.quote == dblQuotes || p.paramExpKeepCR && p.quote&(paramExpExp|paramExpRepl) != 0
 }
 
+// scanningHeredocWord excludes the lookahead token when a blank has
+// already separated it from the delimiter.
+func (p *Parser) scanningHeredocWord() bool {
+	return p.quote == hdocWord && (!p.spaced || p.tok == hdoc || p.tok == dashHdoc)
+}
+
+func (p *Parser) noteSplitHeredocComment(text string) {
+	if p.unicodeHeredoc != nil || !strings.Contains(text, "$'") {
+		return
+	}
+	// The legacy lexer treats a hash after the discarded CR as a comment.
+	// Bash instead includes the hash in the word. Inspect the first word
+	// for a Unicode escape without changing how the original is parsed.
+	probe := NewParser(Variant(p.lang))
+	for w, err := range probe.WordsSeq(strings.NewReader("x#" + text)) {
+		if err == nil {
+			_, _, nonASCIIUnicode, _ := decodeHeredocDelimiter(&Redirect{Op: Hdoc, Word: w})
+			if nonASCIIUnicode {
+				p.unicodeHeredoc = &Comment{Hash: p.pos}
+			}
+		}
+		break
+	}
+}
+
 // next advances past comments without consuming one native stack frame per
 // comment. Each nextToken step retains the original token and reader behavior.
 func (p *Parser) next() {
@@ -285,21 +326,23 @@ func (p *Parser) nextToken() bool {
 		return false
 	}
 	r := p.r
-	for r == escNewl {
-		r = p.rune()
-	}
 skipSpace:
 	for {
 		switch r {
 		case runeEOF:
 			p.tok = _EOF
 			return false
-		case escNewl:
-			r = p.rune()
-		case ' ', '\t', '\r':
-			p.spaced = true
+		case ' ', '\t', '\r', escNewl:
+			switch r {
+			case '\r':
+				p.crSplitHeredoc = p.crSplitHeredoc || p.scanningHeredocWord()
+			case ' ', '\t':
+				p.crSplitHeredoc = false
+			}
+			p.spaced = p.spaced || r != escNewl
 			r = p.rune()
 		case '\n':
+			p.crSplitHeredoc = false
 			if p.tok == _Newl {
 				// merge consecutive newline tokens
 				r = p.rune()
@@ -328,6 +371,12 @@ skipSpace:
 		}
 	}
 	p.pos = p.nextPos()
+	if p.crSplitHeredoc {
+		switch r {
+		case ';', '&', '|', '(', ')', '<', '>', '`':
+			p.crSplitHeredoc = false
+		}
+	}
 	switch {
 	case p.quote&allRegTokens != 0:
 		switch r {
@@ -341,7 +390,8 @@ skipSpace:
 			// If we're parsing $foo#bar, ${foo}#bar, 'foo'#bar, or "foo"#bar,
 			// #bar is a continuation of the same word, not a comment.
 			// The same applies inside [[ ]] tests, where '#' has no comment meaning.
-			if !p.spaced && (p.quote == unquotedWordCont || p.quote == testExpr) {
+			continuingHdoc := p.quote == hdocWord && p.tok != hdoc && p.tok != dashHdoc
+			if !p.spaced && (p.quote == unquotedWordCont || p.quote == testExpr || continuingHdoc) {
 				p.advanceLitNone(r)
 				return false
 			}
@@ -362,11 +412,15 @@ skipSpace:
 				}
 				r = p.rune()
 			}
-			if p.keepComments {
-				*p.curComs = append(*p.curComs, Comment{
-					Hash: p.pos,
-					Text: p.endLit(),
-				})
+			if p.keepComments || p.crSplitHeredoc {
+				text := p.endLit()
+				if p.crSplitHeredoc {
+					p.noteSplitHeredocComment(text)
+				}
+				if p.keepComments {
+					p.keepCRs(text)
+					*p.curComs = append(*p.curComs, Comment{Hash: p.pos, Text: text})
+				}
 			} else {
 				p.litBs = nil
 			}
@@ -1036,7 +1090,7 @@ func (p *Parser) appendQuotedEscNewl() {
 	p.litBs = append(p.litBs, '\n')
 }
 
-// quotedPos includes the first byte of a CRLF sequence in literal data.
+// quotedPos includes the first byte of a CRLF or backslash-newline in literal data.
 func (p *Parser) quotedPos() Pos {
 	pos := p.nextPos()
 	if p.crlf {
@@ -1045,6 +1099,9 @@ func (p *Parser) quotedPos() Pos {
 			col--
 		}
 		return NewPos(pos.Offset()-1, pos.Line(), col)
+	}
+	if p.r == escNewl {
+		return NewPos(pos.Offset()-1, pos.Line(), pos.Col())
 	}
 	return pos
 }
@@ -1340,15 +1397,13 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	}
 }
 
-func (p *Parser) quotedHdocWord(crlf bool) *Word {
+func (p *Parser) quotedHdocWord(crlf, unicode bool) (body *Word, allowUnclosed bool) {
 	r := p.r
 	p.newQuotedLit(r)
 	pos := p.quotedPos()
 	stop := p.hdocStops[len(p.hdocStops)-1]
-	for ; ; r = p.rune() {
-		if r == runeEOF {
-			return nil
-		}
+	allowUnclosed = unicode
+	for ; r != runeEOF; r = p.rune() {
 		for p.quote == hdocBodyTabs && r == '\t' {
 			r = p.rune()
 		}
@@ -1385,16 +1440,37 @@ func (p *Parser) quotedHdocWord(crlf bool) *Word {
 		}
 		// A CRLF after the opening word allows a CRLF after the closing
 		// word. With an LF opener, a trailing CR is part of the line data.
-		if bytes.Equal(line, stop) || crlf && p.crlf && bytes.Equal(bytes.TrimSuffix(line, []byte{'\r'}), stop) {
+		crlfMatch := p.crlf && bytes.Equal(bytes.TrimSuffix(line, []byte{'\r'}), stop)
+		if bytes.Equal(line, stop) || crlf && crlfMatch {
 			p.hdocClosePos = lPos
 			p.hdocStops[len(p.hdocStops)-1] = nil
 			val := p.endLit()[:lStart]
-			if val == "" {
-				return nil
+			if r == escNewl {
+				// The backslash belongs to the closing word. Leave
+				// only the newline for the next heredoc or token.
+				p.r, p.w = '\n', 1
+				p.col++
 			}
-			return p.wordOne(p.lit(pos, val))
+			if val == "" {
+				return nil, false
+			}
+			return p.wordOne(p.lit(pos, val)), false
+		}
+		allowUnclosed = allowUnclosed || crlfMatch
+		if allowUnclosed && r == '`' {
+			break
 		}
 	}
+	// A delimiter followed by CRLF after an LF opener is body data.
+	// Preserve it even when the document then ends without a closer.
+	if !allowUnclosed || p.lang.in(LangMirBSDKorn) {
+		p.litBs = nil
+		return nil, false
+	}
+	if val := p.endLit(); val != "" {
+		return p.wordOne(p.lit(pos, val)), true
+	}
+	return nil, true
 }
 
 func (p *Parser) advanceLitRe(r rune) {
