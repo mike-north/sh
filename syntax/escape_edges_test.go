@@ -531,3 +531,28 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuedHashParameterOperators(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		suffix, printed string
+	}{
+		{"-A", "#-A"},
+		{"?failed", "#?failed"},
+		{"#X", ""},
+	} {
+		t.Run(tc.suffix, func(t *testing.T) {
+			p := NewParser(Variant(LangZsh))
+			src := "echo \"${\\\n##" + tc.suffix + "}\"\n"
+			f, err := p.Parse(newStrictReader(src), "")
+			if tc.printed == "" {
+				qt.Check(t, qt.IsNotNil(err))
+				return
+			}
+			qt.Assert(t, qt.IsNil(err))
+			printed, err := strPrint(NewPrinter(), f)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(printed, "echo \"${"+tc.printed+"}\"\n"))
+		})
+	}
+}
