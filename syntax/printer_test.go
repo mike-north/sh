@@ -83,7 +83,11 @@ func TestPrintHeredocEOFByDialect(t *testing.T) {
 				qt.Check(t, qt.IsFalse(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
 				var first, second strings.Builder
 				qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
-				qt.Check(t, qt.Equals(first.String(), tc.want))
+				want := tc.src
+				if lang == LangBash {
+					want = tc.want
+				}
+				qt.Check(t, qt.Equals(first.String(), want))
 				f, err = parser.Parse(strings.NewReader(first.String()), "")
 				qt.Assert(t, qt.IsNil(err))
 				qt.Assert(t, qt.IsNil(printer.Print(&second, f)))

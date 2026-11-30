@@ -101,9 +101,9 @@ func FunctionNextLine(enabled bool) PrinterOption {
 	return func(p *Printer) { p.funcNextLine = enabled }
 }
 
-// PrinterVariant sets the shell language used to read back printed heredoc
-// delimiters. By default, or with [LangAuto], the printer uses the syntax
-// of the delimiter word to select a compatible variant.
+// PrinterVariant sets the shell language used to format heredocs.
+// By default, or with [LangAuto], the printer selects a compatible variant
+// to read back each delimiter and uses Bash behavior for bodies cut short at EOF.
 func PrinterVariant(lang LangVariant) PrinterOption {
 	if lang != LangAuto {
 		lang = lang.parserVariant()
@@ -129,7 +129,7 @@ func NewPrinter(opts ...PrinterOption) *Printer {
 //
 // The node types supported at the moment are [*File], [*Stmt], [*Word], [*Assign], any
 // [Command] node, and any WordPart node. A trailing newline will only be printed
-// when a [*File] is used.
+// when a [*File] is used, except for an unterminated POSIX or Zsh heredoc.
 func (p *Printer) Print(w io.Writer, node Node) error {
 	p.reset()
 
@@ -155,7 +155,7 @@ func (p *Printer) Print(w io.Writer, node Node) error {
 	switch node := node.(type) {
 	case *File:
 		p.stmtList(node.Stmts, node.Last)
-		p.newline(Pos{})
+		p.newline(Pos{}, true)
 	case *Stmt:
 		p.stmtList([]*Stmt{node}, nil)
 	case Command:
@@ -172,7 +172,8 @@ func (p *Printer) Print(w io.Writer, node Node) error {
 	default:
 		return fmt.Errorf("unsupported node type: %T", node)
 	}
-	p.flushHeredocs()
+	_, isFile := node.(*File)
+	p.flushHeredocs(!isFile)
 	p.flushComments()
 	if p.err != nil {
 		return p.err
@@ -395,7 +396,7 @@ func (p *Printer) spacedToken(s string, pos Pos) {
 
 func (p *Printer) semiOrNewl(s string, pos Pos) {
 	if p.wantsNewline(Pos{}, false) || len(p.pendingHdocs) > 0 {
-		p.newline(pos)
+		p.newline(pos, false)
 		p.indent()
 	} else {
 		if !p.wroteSemi {
@@ -577,8 +578,10 @@ func (p *Printer) indent() {
 // TODO(mvdan): add an indent call at the end of newline?
 
 // newline prints one newline and advances p.line to pos.Line().
-func (p *Printer) newline(pos Pos) {
-	p.flushHeredocs()
+func (p *Printer) newline(pos Pos, atEOF bool) {
+	if p.flushHeredocs(atEOF) {
+		return
+	}
 	p.flushComments()
 	p.w.WriteByte('\n')
 	p.wantSpace = spaceWritten
@@ -590,9 +593,11 @@ func (p *Printer) advanceLine(line uint) {
 	p.line = max(p.line, line)
 }
 
-func (p *Printer) flushHeredocs() {
+// flushHeredocs writes the pending bodies. At EOF, it reports whether it
+// preserved a final body with no closing line or trailing newline.
+func (p *Printer) flushHeredocs(atEOF bool) bool {
 	if len(p.pendingHdocs) == 0 {
-		return
+		return false
 	}
 	hdocs := p.pendingHdocs
 	p.pendingHdocs = p.pendingHdocs[:0]
@@ -614,12 +619,23 @@ func (p *Printer) flushHeredocs() {
 	newLevel := p.level
 	p.level = p.lastLevel
 
-	for _, doc := range hdocs {
+	preserveEOF := atEOF && p.lang.in(LangPOSIX|LangZsh)
+	keptEOF := false
+	for i, doc := range hdocs {
 		r := doc.redirect
 		p.line++
 		p.w.WriteByte('\n')
 		p.wantSpace = spaceWritten
 		p.wantNewline, p.mustNewline = false, false
+		if preserveEOF && i == len(hdocs)-1 && doc.quoted && r.OpPos.IsValid() && hdocNeedsNewline(r) {
+			// Dash and Zsh deliver these bytes without a final newline.
+			// Printing a closing line would require changing the body.
+			if body := r.Hdoc.Lit(); body != "" {
+				p.writeLit(body)
+				keptEOF = true
+				break
+			}
+		}
 		if r.Op == DashHdoc && p.indentSpaces == 0 && !p.minify {
 			if r.Hdoc != nil {
 				// Only unquoted delimiters join physical lines; following tabs are data.
@@ -675,6 +691,7 @@ func (p *Printer) flushHeredocs() {
 	p.level = newLevel
 	p.pendingComments = coms
 	p.mustNewline = true
+	return keptEOF
 }
 
 // hdocBody prints a heredoc's body, ending it with a newline if it lacks one,
@@ -718,7 +735,7 @@ func (p *Printer) newlines(pos Pos) {
 	if !p.wantsNewline(pos, false) {
 		return
 	}
-	p.flushHeredocs()
+	p.flushHeredocs(false)
 	p.flushComments()
 	p.w.WriteByte('\n')
 	p.wantSpace = spaceWritten
@@ -774,7 +791,7 @@ func (p *Printer) flushComments() {
 		// become part of a heredoc body. flushHeredocs may print and consume
 		// an inline comment, so range over pendingComments only after flushing,
 		// not over a stale copy that would reprint it after the heredoc.
-		p.flushHeredocs()
+		p.flushHeredocs(false)
 	}
 	for i, c := range p.pendingComments {
 		p.firstLine = false
@@ -1507,7 +1524,7 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			p.wantSpace = spaceNotRequired
 		}
 		if p.funcNextLine {
-			p.newline(Pos{})
+			p.newline(Pos{}, false)
 			p.indent()
 		} else if !cmd.Parens || !p.minify {
 			p.space()
@@ -1639,17 +1656,17 @@ func (p *Printer) binaryCmdRest(cmd *BinaryCmd) {
 		p.spacedToken(cmd.Op.String(), cmd.OpPos)
 		if len(cmd.Y.Comments) > 0 {
 			p.wantSpace = spaceNotRequired
-			p.newline(cmd.Y.Pos())
+			p.newline(cmd.Y.Pos(), false)
 			p.indent()
 			p.comments(cmd.Y.Comments...)
-			p.newline(Pos{})
+			p.newline(Pos{}, false)
 			p.indent()
 		}
 	} else {
 		p.spacedToken(cmd.Op.String(), cmd.OpPos)
 		p.advanceLine(cmd.OpPos.Line())
 		p.comments(cmd.Y.Comments...)
-		p.newline(Pos{})
+		p.newline(Pos{}, false)
 		p.indent()
 	}
 	p.advanceLine(cmd.Y.Pos().Line())
