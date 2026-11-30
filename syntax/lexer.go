@@ -1329,9 +1329,9 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	// Only compare complete lines, starting before any tabs stripped by <<-.
 	// A continuation with nothing before it still starts a complete
 	// tab-stripping line in Bash, dash, and mksh.
-	joinTabs := p.quote == hdocBodyTabs && p.lang != LangZsh
-	matchLine := (p.lineStart || p.hdocContinuation) && (r != escNewl || joinTabs)
-	p.hdocContinuation = false
+	stripTabs := p.quote == hdocBodyTabs
+	matchLine := p.lineStart && (r != escNewl || stripTabs && p.lang != LangZsh)
+	joinIndented := stripTabs && p.lang.in(langBashLike|LangMirBSDKorn)
 	for r == escNewl {
 		r = p.rune()
 	}
@@ -1339,27 +1339,36 @@ func (p *Parser) advanceLitHdoc(r rune) {
 
 	p.tok = _Lit
 	p.newLit(r)
-	for p.quote == hdocBodyTabs && r == '\t' {
-		r = p.rune()
-	}
-	lStart := len(p.litBs)
-	if r != escNewl && r != runeEOF {
-		lStart -= p.w
-	}
+	var lStart, bodyEnd int
 	atLineStart := true
 	var lPos Pos
 	stop := p.hdocStops[len(p.hdocStops)-1]
 	for ; ; r = p.rune() {
 		if atLineStart {
+			lineStart := len(p.litBs)
+			if r != escNewl && r != runeEOF {
+				lineStart -= p.w
+			}
+			joined := false
+			for stripTabs && (r == '\t' || r == escNewl && joinIndented && matchLine) {
+				joined = joined || r == escNewl
+				r = p.rune()
+			}
+			lStart = len(p.litBs)
+			if r != escNewl && r != runeEOF {
+				lStart -= p.w
+			}
+			bodyEnd = lStart
+			if joined {
+				// If this is the closer, its indentation starts before
+				// the first continuation and is outside the body.
+				bodyEnd = lineStart
+			}
 			lPos = p.nextPos()
 			atLineStart = false
 		}
 		switch r {
 		case escNewl, '$':
-			// Dash joins an empty continuation at the start of the
-			// physical line, but leaves an indented one in the body.
-			p.hdocContinuation = r == escNewl && joinTabs && p.lang != LangPOSIX &&
-				matchLine && lStart == len(p.litBs)
 			p.val = p.endLit()
 			return
 		case '\\': // escaped byte follows
@@ -1385,7 +1394,7 @@ func (p *Parser) advanceLitHdoc(r rune) {
 				}
 				if bytes.Equal(line, stop) {
 					p.tok = _LitWord
-					p.val = p.endLit()[:lStart]
+					p.val = p.endLit()[:bodyEnd]
 					if p.val == "" {
 						p.tok = _Newl
 					}
@@ -1399,10 +1408,6 @@ func (p *Parser) advanceLitHdoc(r rune) {
 			if r != '\n' {
 				return // hit an unexpected EOF or closing backquote
 			}
-			for p.quote == hdocBodyTabs && p.peek() == '\t' {
-				p.rune()
-			}
-			lStart = len(p.litBs)
 			atLineStart = true
 			matchLine = true
 		}

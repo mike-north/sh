@@ -535,8 +535,7 @@ type Parser struct {
 
 	hdocStops [][]byte // stack of end words for open heredocs
 
-	hdocClosePos     Pos  // position of the last closing heredoc word
-	hdocContinuation bool // an escaped newline after only strippable tabs
+	hdocClosePos Pos // position of the last closing heredoc word
 
 	parsingDoc bool // true if using [Parser.Document]
 
@@ -647,7 +646,6 @@ func (p *Parser) reset() {
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
 	p.hdocStops = nil
 	p.hdocClosePos = Pos{}
-	p.hdocContinuation = false
 	p.parsingDoc = false
 	p.openBquotes = 0
 	p.openBquoteDbls = 0
