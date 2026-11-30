@@ -4693,6 +4693,8 @@ func TestHeredocCutShortAtEOF(t *testing.T) {
 	}{
 		{"plain", "cat <<'EOF'\nEOF\r\nlast", "EOF\r\nlast\n"},
 		{"tab-stripping", "cat <<-'EOF'\nEOF\r\n\tlast", "EOF\r\nlast\n"},
+		{"leading empty line", "cat <<-'EOF'\n\nEOF\r\nlast", "EOF\r\nlast\n"},
+		{"leading tab-only and empty line", "cat <<-'EOF'\n\t\n\nEOF\r\nlast", "EOF\r\nlast\n"},
 		{"already ends in newline", "cat <<'EOF'\nEOF\r\nlast\n", "EOF\r\nlast\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
