@@ -246,7 +246,16 @@ func TestParenthesisContinuationMatchesCommand(t *testing.T) {
 				{"echo ", "printf \"a))\"; printf one); printf second)"},
 				{"echo ", "printf 'a))'; printf one); printf second)"},
 			} {
-				want, wantErr := p.Parse(newStrictReader(tc.prefix+"$( ("+tc.rest), "")
+				// The single continuation already uses the base's command
+				// grammar. A continuation directly after '$' must leave that
+				// reading intact. See sh-ast#125.
+				single := tc.prefix + "$(\\\n(" + tc.rest
+				want, wantErr := p.Parse(newStrictReader(single), "")
+				spaced, spacedErr := p.Parse(newStrictReader(tc.prefix+"$( ("+tc.rest), "")
+				qt.Assert(t, qt.CmpEquals(wantErr, spacedErr, cmpOpt))
+				if wantErr == nil {
+					qt.Check(t, qt.CmpEquals(want, spaced, cmpOpt))
+				}
 				openers := []string{"$(\\\n("}
 				if tc.prefix == "echo " || lang != LangZsh {
 					// Zsh gives a continuation directly after a quoted
@@ -444,5 +453,27 @@ func TestContinuedArithmeticOpeners(t *testing.T) {
 				qt.Check(t, qt.Equals(part.End().Offset(), uint(len(src))))
 			}
 		})
+	}
+}
+
+func TestContinuedParameterDisambiguation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, compact, continued string
+		compactOK, continuedOK   LangVariant
+	}{
+		{"background default", "!-A", "!\\\n-A", 0, langResolvedVariants},
+		{"double hash", "##X", "\\\n##X", 0, 0},
+		{"special parameter case conversion", "-,,", "-\\\n,,", langBashLike, langBashLike},
+	} {
+		for lang := range langResolvedVariants.bits() {
+			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+				p := NewParser(Variant(lang))
+				_, compactErr := p.Parse(newStrictReader("echo ${"+tc.compact+"}"), "")
+				_, continuedErr := p.Parse(iotest.OneByteReader(newStrictReader("echo ${"+tc.continued+"}")), "")
+				qt.Check(t, qt.Equals(compactErr == nil, lang.in(tc.compactOK)))
+				qt.Check(t, qt.Equals(continuedErr == nil, lang.in(tc.continuedOK)))
+			})
+		}
 	}
 }
