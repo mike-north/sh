@@ -117,6 +117,29 @@ func TestHeredocDelimiterAfterExpansion(t *testing.T) {
 	}
 }
 
+func TestHeredocDelimiterAfterBackquoteContinuation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		op, indent string
+	}{
+		{"<<", ""},
+		{"<<-", "\t"},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			t.Parallel()
+			src := "echo `cat " + tc.op + "EOF\n" + tc.indent + "${x}\\\n" +
+				tc.indent + "EOF\n" + tc.indent + "EOF\n`\n"
+			f, err := NewParser().Parse(strings.NewReader(src), "")
+			qt.Assert(t, qt.IsNil(err))
+			subst := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*CmdSubst)
+			qt.Assert(t, qt.HasLen(subst.Stmts, 2))
+			r := subst.Stmts[0].Redirs[0]
+			qt.Check(t, qt.Equals(r.ClosePos.Line(), uint(3)))
+			qt.Check(t, qt.Equals(r.ClosePos.Col(), uint(len(tc.indent)+1)))
+		})
+	}
+}
+
 func TestQuotedCarriageReturnsBeforeNewline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
