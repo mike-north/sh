@@ -116,3 +116,43 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestEscapeEdgeReviewBaseline(t *testing.T) {
+	t.Parallel()
+	const printf = "printf '<%s>\\n' "
+	for _, tc := range []struct {
+		name, source, printed, wantErr string
+		lang                           LangVariant
+	}{
+		{"bracket delimiter", "cat <<\"$\\\n[x]\"\nbody\n$[x]\n", "cat <<\"\\$\\\n[x]\"\nbody\n\\$[x]\n", "", LangBash},
+		{"parenthesis delimiter", "cat <<\"$\\\n(x)\"\nbody\n$(x)\n", "cat <<\"\\$\\\n(x)\"\nbody\n\\$(x)\n", "", LangBash},
+		{"split subshell opener", printf + "$(\\\n(printf first); printf second)\n", "", "not a valid arithmetic operator", LangBash},
+		{"heredoc arithmetic", "cat <<EOF\n$\\\n[1+2]\nEOF\n", "cat <<EOF\n\\$[1+2]\nEOF\n", "", LangZsh},
+		{"unquoted bracket arithmetic", printf + "$\\\n[1+2]\n", printf + "\\$[1+2]\n", "", LangZsh},
+		{"quoted parameter operand", "x=ok; " + printf + "\"${x:+$\\\n(printf fine)}\"\n", "x=ok\n" + printf + "\"${x:+$(\n\tprintf fine\n)}\"\n", "", LangZsh},
+		{"mksh slice", "x=ok; if :; then\n    " + printf + "\"$\\\n{x:0:2}\"\nfi\n", "x=ok\nif :; then\n\t" + printf + "\"${x:\\\n\t0:2}\"\nfi\n", "", LangMirBSDKorn},
+		{"split length prefix", "x=abc; " + printf + "\"${#\\\nx}\"\n", "", "cannot be followed by a word", LangBash},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := NewParser(Variant(tc.lang)).Parse(newStrictReader(tc.source), "")
+			if tc.wantErr != "" {
+				qt.Assert(t, qt.IsNotNil(err))
+				qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), tc.wantErr)))
+				return
+			}
+			qt.Assert(t, qt.IsNil(err))
+			printed, err := strPrint(NewPrinter(), file)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(printed, tc.printed))
+		})
+	}
+
+	t.Run("special parameter end", func(t *testing.T) {
+		src := "false\n" + printf + "\"${?\\\n}\"\n"
+		file, err := NewParser().Parse(newStrictReader(src), "")
+		qt.Assert(t, qt.IsNil(err))
+		param := file.Stmts[1].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
+		qt.Check(t, qt.Equals(param.Param.End(), NewPos(27, 2, 21)))
+	})
+}
