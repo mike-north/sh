@@ -1470,7 +1470,17 @@ func TestZshReverseSubscript(t *testing.T) {
 		{"${a[(r)${b[1]}]}", "P", []string{"${b[1]}"}, "", ""},
 		{"${a[(r)foo[ab]]}", "L", []string{"foo[ab]"}, "", ""},
 		{"${a[(r)$(printf a,b)]}", "C", []string{"$(printf a,b)"}, "", ""},
-		{"${a[(r)>(cat)]}", "L", []string{">(cat)"}, "", ""},
+		{"${a[(r)<(printf a,b)]}", "T", []string{"<(printf a,b)"}, "", ""},
+		{"${a[(r)=(printf a,b)]}", "T", []string{"=(printf a,b)"}, "", ""},
+		{"${a[(r)>(printf a,b)]}", "T", []string{">(printf a,b)"}, "", ""},
+		{"${a[(r)>(cat)]}", "T", []string{">(cat)"}, "", ""},
+		{"${a[(r)p<(printf a,b)>(cat)]}", "LTT", []string{"p", "<(printf a,b)", ">(cat)"}, "", ""},
+		{"${a[(r)(p${b}<(printf a,b))]}", "LPTL", []string{"(p", "${b}", "<(printf a,b)", ")"}, "", ""},
+		{"${a[(r)(foo,bar)]}", "L", []string{"(foo,bar)"}, "", ""},
+		{"${a[(r)((foo,bar)|x)]}", "L", []string{"((foo,bar)|x)"}, "", ""},
+		{"${a[(r)(foo,bar),(r)x]}", "L", []string{"(foo,bar)"}, "(r)x", ""},
+		{"${a[(r)x,(r)<(printf a,b)]}", "L", []string{"x"}, "(r)<(printf a,b)", ""},
+		{"${a[(r)[a(b,c)]]}", "L", []string{"[a(b,c)]"}, "", ""},
 		{"${a[(r)foo*]}", "L", []string{"foo*"}, "", ""},
 		{"${a[(r)foo[0-9]]}", "L", []string{"foo[0-9]"}, "", ""},
 		{"${a[(r)$needle]}", "P", []string{"$needle"}, "", ""},
@@ -1589,6 +1599,11 @@ func TestZshReverseSubscript(t *testing.T) {
 						kind = 'P'
 					case *CmdSubst:
 						kind = 'C'
+					case *ProcSubst:
+						kind = 'T'
+						if !strings.HasPrefix(tc.parts[i], part.Op.String()) || len(part.Stmts) == 0 {
+							t.Errorf("part %d has operator %s and %d statements", i, part.Op, len(part.Stmts))
+						}
 					case *ArithmExp:
 						kind = 'A'
 					case *SglQuoted:
@@ -1630,21 +1645,6 @@ func TestZshReverseSubscript(t *testing.T) {
 	}
 }
 
-func TestZshReverseSubscriptDelimited(t *testing.T) {
-	t.Parallel()
-	for _, source := range []string{
-		"echo ${a[(r)<(printf a,b)]}",
-		"echo ${a[(r)=(printf a,b)]}",
-		"echo ${a[(r)>(printf a,b)]}",
-		"echo ${a[(r)(foo,bar)]}",
-	} {
-		t.Run(source, func(t *testing.T) {
-			_, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
-			qt.Check(t, qt.ErrorMatches(err, "1:9: reached .+ without matching .+ with .+"))
-		})
-	}
-}
-
 func TestZshReverseSubscriptSemantics(t *testing.T) {
 	t.Parallel()
 	patterns := func(file *File) []*FlagsArithm {
@@ -1671,6 +1671,7 @@ func TestZshReverseSubscriptSemantics(t *testing.T) {
 		{"escaped bracket in a nested parameter", "a=('a]b'); unset missing\nprintf '<%s>\\n' ${a[(r)${missing:-a\\]b}]}\n", "<a]b>\n"},
 		{"literal dollar in a nested quote", "a=(changed); foo() { printf '%s' changed; }\nprintf '<%s>\\n' \"${a[(r)$(printf %s \"$\\\n(foo)\")]}\"\n", "<>\n"},
 		{"parameter followed by a bracket class", "a=(fooa); b=(foo)\nprintf '<%s>\\n' ${a[(r)${b}[ab]]}\n", "<fooa>\n"},
+		{"parenthesized glob with a comma", "a=('foo,bar' x)\nprint -r -- ${a[(r)(foo,bar)]}\n", "foo,bar\n"},
 		{"backquoted heredoc in a dash heredoc", "a=('a]b')\nif true; then\ncat <<-OUTER\n${a[(r)`cat <<INNER\na\\]b\nINNER\n`]}\nOUTER\nfi\n", "a]b\n"},
 	}
 	for _, tc := range cases {

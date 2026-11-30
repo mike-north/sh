@@ -714,6 +714,12 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 			p.w.WriteString("\\\n")
 			p.line++
 		}
+		if p.zshSubscript && i > 0 {
+			if _, ok := wp.(*ProcSubst); ok {
+				// A space would become part of the pattern word.
+				p.wantSpace = spaceNotRequired
+			}
+		}
 		p.wordPart(wp, next)
 		p.advanceLine(wp.End().Line())
 	}
@@ -1078,6 +1084,7 @@ func (p *Printer) arithmExprRecurse(expr ArithmExpr, compact, spacePlusMinus boo
 		p.w.WriteString(expr.Flags.Value)
 		p.w.WriteByte(')')
 		if expr.X != nil {
+			p.wantSpace = spaceNotRequired
 			old := p.zshSubscript
 			p.zshSubscript = true
 			p.arithmExprRecurse(expr.X, compact, false)

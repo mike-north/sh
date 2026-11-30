@@ -551,6 +551,7 @@ type Parser struct {
 	rxOpenParens   int
 	rxFirstPart    bool
 	zshSubBrackets int
+	zshSubParens   int
 	zshSubQuoted   bool
 	zshSubscript   bool
 
@@ -2078,13 +2079,13 @@ func (p *Parser) zshSubFlags() *FlagsArithm {
 	p.zshSubscript = true
 	p.rune()
 	// Nested parameter expansions can have their own flagged subscripts.
-	oldBrackets := p.zshSubBrackets
-	p.quote, p.zshSubBrackets = zshSubPattern, 0
+	oldBrackets, oldParens := p.zshSubBrackets, p.zshSubParens
+	p.quote, p.zshSubBrackets, p.zshSubParens = zshSubPattern, 0, 0
 	p.next()
 	if word := p.getWord(); word != nil {
 		zf.X = word
 	}
-	p.quote, p.zshSubBrackets = old, oldBrackets
+	p.quote, p.zshSubBrackets, p.zshSubParens = old, oldBrackets, oldParens
 	p.zshSubscript = oldSubscript
 	return zf
 }

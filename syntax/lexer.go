@@ -238,15 +238,13 @@ func (p *Parser) nextKeepSpaces() {
 	case runeByRune:
 		p.tok = illegalTok
 	case zshSubPattern:
-		switch r {
-		case '`', '"', '$', '\'':
+		switch {
+		case p.zshSubWordPart(r):
 			p.tok = p.regToken(r)
+		case p.zshSubDelimiter(r):
+			p.tok = p.arithmToken(r)
 		default:
-			if p.zshSubDelimiter(r) {
-				p.tok = p.arithmToken(r)
-			} else {
-				p.advanceLitZshSubPattern(r)
-			}
+			p.advanceLitZshSubPattern(r)
 		}
 	case dblQuotes:
 		switch r {
@@ -415,9 +413,7 @@ skipSpace:
 			}
 		case '=':
 			if p.peek() == '(' {
-				p.rune()
-				p.rune()
-				p.tok = assgnParen
+				p.tok = p.regToken(r)
 			} else if p.quote == arrayElems {
 				p.rune()
 				p.tok = assgn
@@ -541,6 +537,10 @@ func (p *Parser) peekTwo() (byte, byte) {
 
 func (p *Parser) regToken(r rune) token {
 	switch r {
+	case '=': // followed by '(' for array assignments or Zsh process substitutions
+		p.rune()
+		p.rune()
+		return assgnParen
 	case '\'':
 		p.rune()
 		return sglQuote
@@ -1092,9 +1092,21 @@ func (p *Parser) endLit() (s string) {
 	return s
 }
 
+// zshSubWordPart reports whether r starts a quoted or expanded word part
+// within a flagged subscript pattern.
+func (p *Parser) zshSubWordPart(r rune) bool {
+	switch r {
+	case '`', '"', '$', '\'':
+		return true
+	case '<', '>', '=':
+		return p.peek() == '('
+	}
+	return false
+}
+
 // zshSubDelimiter reports whether r closes a flagged subscript argument.
 func (p *Parser) zshSubDelimiter(r rune) bool {
-	return p.zshSubBrackets == 0 && (r == ',' || r == ']')
+	return p.zshSubBrackets == 0 && p.zshSubParens == 0 && (r == ',' || r == ']')
 }
 
 func (p *Parser) zshSubCRLF() bool {
@@ -1121,15 +1133,23 @@ loop:
 			p.litBs = append(p.litBs, '\\', '\n')
 		case '[':
 			p.zshSubBrackets++
+		case '(':
+			p.zshSubParens++
+		case ')':
+			if p.zshSubParens > 0 {
+				p.zshSubParens--
+			}
 		case ']', ',':
 			if p.zshSubDelimiter(r) {
 				break loop
 			}
-			if r == ']' {
+			if r == ']' && p.zshSubBrackets > 0 {
 				p.zshSubBrackets--
 			}
-		case '`', '"', '$', '\'':
-			break loop
+		default:
+			if p.zshSubWordPart(r) {
+				break loop
+			}
 		}
 		r = p.rune()
 	}
