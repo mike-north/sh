@@ -61,6 +61,14 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"continued hash with default", "set -- 1 2; " + printf + "\"${#\\\n-fallback}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued special length", continuedSpecialLength, "<1>\n", langResolvedVariants, ""},
 		{"continued count with question operator", "set -- one two; " + printf + "\"${#\\\n?\\\nerror}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
+		{"continued background default", printf + "\"${!\\\n-A}\"\n", "<A>\n", langResolvedVariants, "<0>\n"},
+		{"continued background default operand", printf + "\"${!\\\n-\\\nA}\"\n", "<A>\n", langResolvedVariants, "<0>\n"},
+		{"Zsh continued double hash", "set -- 1 2; " + printf + "\"${\\\n##X}\"\n", "<2>\n", LangZsh, ""},
+		{"continued width", "foo=x; " + printf + "\"${%\\\nfoo}\"\n", "<1>\n", LangMirBSDKorn, ""},
+		{"continued existence", "foo=x; " + printf + "\"${+\\\nfoo}\"\n", "<1>\n", LangZsh, ""},
+		{"continued Zsh option", "x=ab; " + printf + "\"${=\\\n=x}\"\n", "<ab>\n", LangZsh, ""},
+		{"continued Zsh flags and length", "x=ab; " + printf + "\"${(u)\\\n#x}\"\n", "<2>\n", LangZsh, ""},
+		{"continued name list", "foo=x; " + printf + "\"${!foo@\\\n}\"\n", "<foo>\n", langBashLike, ""},
 		{"special parameter end", "false\n" + printf + "\"${?\\\n}\"\n", "<1>\n", langResolvedVariants, ""},
 		{"CR after backslash pair", printf + "a\\\\\r\necho next\n", "<a\\\r>\nnext\n", langResolvedVariants, ""},
 		{"escaped CR in delimiter", "cat <<EOF\\\r\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
@@ -101,6 +109,12 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 						"continued command at configured nesting limit", "continued command with long assignment":
 						_, command := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
+					case "Zsh continued double hash":
+						part := file.Stmts[1].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
+						qt.Check(t, qt.IsNil(part.Param))
+						qt.Assert(t, qt.IsNotNil(part.Exp))
+						qt.Check(t, qt.Equals(part.Exp.Op, RemLargePrefix))
+						qt.Check(t, qt.Equals(part.Exp.Word.Lit(), "X"))
 					case "special parameter end":
 						param := file.Stmts[1].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
 						qt.Check(t, qt.Equals(param.Param.End(), posAddCol(param.Param.Pos(), 1)))
@@ -459,20 +473,60 @@ func TestContinuedArithmeticOpeners(t *testing.T) {
 func TestContinuedParameterDisambiguation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, compact, continued string
-		compactOK, continuedOK   LangVariant
+		compact        string
+		langs          LangVariant
+		invalidInShell bool
 	}{
-		{"background default", "!-A", "!\\\n-A", 0, langResolvedVariants},
-		{"double hash", "##X", "\\\n##X", 0, 0},
-		{"special parameter case conversion", "-,,", "-\\\n,,", langBashLike, langBashLike},
+		{"!-A", langResolvedVariants, false},
+		{"!-", langResolvedVariants, false},
+		{"!foo", langBashLike | LangMirBSDKorn, false},
+		{"!foo@", langBashLike, false},
+		{"!foo*", langBashLike, false},
+		{"##X", LangZsh, false},
+		{"##", langResolvedVariants, false},
+		{"%foo", LangMirBSDKorn, false},
+		{"+foo", LangZsh, false},
+		{"(u)#x", LangZsh, false},
+		{"==x", LangZsh, false},
+		{"==", LangZsh, false},
+		{"^^x", LangZsh, false},
+		{"~~x", LangZsh, false},
+		{"~", 0, false},
+		{"-,,", 0, true},
+		{"-^", 0, true},
+		{"?,,", 0, true},
+		{"#,,", 0, true},
 	} {
 		for lang := range langResolvedVariants.bits() {
-			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+			t.Run(tc.compact+"/"+lang.String(), func(t *testing.T) {
 				p := NewParser(Variant(lang))
-				_, compactErr := p.Parse(newStrictReader("echo ${"+tc.compact+"}"), "")
-				_, continuedErr := p.Parse(iotest.OneByteReader(newStrictReader("echo ${"+tc.continued+"}")), "")
-				qt.Check(t, qt.Equals(compactErr == nil, lang.in(tc.compactOK)))
-				qt.Check(t, qt.Equals(continuedErr == nil, lang.in(tc.continuedOK)))
+				source := func(exp string) string {
+					return "printf '<%s>\\n' \"${" + exp + "}\"\n"
+				}
+				compact := source(tc.compact)
+				want, wantErr := p.Parse(newStrictReader(compact), "")
+				qt.Assert(t, qt.Equals(wantErr == nil, lang.in(tc.langs)), qt.Commentf("%v", wantErr))
+				for i := 0; i <= len(tc.compact); i++ {
+					src := source(tc.compact[:i] + "\\\n" + tc.compact[i:])
+					got, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
+					msg := qt.Commentf("input: %q", src)
+					qt.Assert(t, qt.CmpEquals(err, wantErr, cmpOpt), msg)
+					if err == nil {
+						qt.Check(t, qt.CmpEquals(got, want, cmpOpt), msg)
+					}
+				}
+				if tc.invalidInShell {
+					t.Run("shell", func(t *testing.T) {
+						dir := t.TempDir()
+						for _, src := range []string{compact, source(tc.compact[:1] + "\\\n" + tc.compact[1:])} {
+							got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
+							var exitErr *exec.ExitError
+							qt.Check(t, qt.ErrorAs(err, &exitErr))
+							qt.Check(t, qt.HasLen(got, 0))
+							qt.Check(t, qt.IsTrue(stderr != ""))
+						}
+					})
+				}
 			})
 		}
 	}
