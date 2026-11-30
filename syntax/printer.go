@@ -817,40 +817,6 @@ func (p *Printer) dblQuoted(dq *DblQuoted) {
 	p.w.WriteByte('"')
 }
 
-// zshPatternSpelling preserves lexical spelling that ordinary word printing
-// would rewrite, such as backquotes or arithmetic spacing. The formatted form
-// lets the printer detect edits to the word and print the edited AST.
-type zshPatternSpelling struct {
-	source, formatted string
-}
-
-func (z *FlagsArithm) setPatternSpelling(word *Word, source string) {
-	if len(word.Parts) == 1 {
-		if lit, ok := word.Parts[0].(*Lit); ok && lit.Value == source {
-			return
-		}
-	}
-	var formatted strings.Builder
-	if NewPrinter().Print(&formatted, word) == nil && formatted.String() != source {
-		z.spelling = &zshPatternSpelling{source: source, formatted: formatted.String()}
-	}
-}
-
-func (p *Printer) zshPattern(word *Word, spelling *zshPatternSpelling) {
-	if spelling != nil && !p.minify && !p.singleLine {
-		var formatted strings.Builder
-		if NewPrinter().Print(&formatted, word) == nil && formatted.String() == spelling.formatted {
-			p.writeLit(spelling.source)
-			p.advanceLine(word.End().Line())
-			p.wantSpace = spaceRequired
-			return
-		}
-	}
-	// A continued line belongs to the pattern itself.
-	p.advanceLine(word.Pos().Line())
-	p.word(word)
-}
-
 func (p *Printer) wroteIndex(index ArithmExpr) bool {
 	if index == nil {
 		return false
@@ -1091,9 +1057,7 @@ func (p *Printer) arithmExprRecurse(expr ArithmExpr, compact, spacePlusMinus boo
 		p.w.WriteByte('(')
 		p.w.WriteString(expr.Flags.Value)
 		p.w.WriteByte(')')
-		if word, ok := expr.X.(*Word); ok {
-			p.zshPattern(word, expr.spelling)
-		} else if expr.X != nil {
+		if expr.X != nil {
 			p.arithmExprRecurse(expr.X, compact, false)
 		}
 	}

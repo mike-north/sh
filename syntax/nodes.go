@@ -633,8 +633,9 @@ const (
 
 // ParamExp represents a parameter expansion.
 type ParamExp struct {
-	Dollar Pos
-	Rbrace Pos // closing }, or ] when a short Zsh index ends with whitespace
+	Dollar, Rbrace Pos
+
+	// TODO(v4): replace Short for !Rbrace.IsValid()
 
 	Short bool // $a instead of ${a}
 
@@ -704,9 +705,6 @@ func (p *ParamExp) End() Pos {
 	}
 	// In short mode, we can only end in either an index or a simple name.
 	if p.Index != nil {
-		if p.Rbrace.IsValid() {
-			return posAddCol(p.Rbrace, 1)
-		}
 		return posAddCol(p.Index.End(), 1)
 	}
 	return p.Param.End()
@@ -847,15 +845,13 @@ type ParenArithm struct {
 func (p *ParenArithm) Pos() Pos { return p.Lparen }
 func (p *ParenArithm) End() Pos { return posAddCol(p.Rparen, 1) }
 
-// FlagsArithm represents Zsh subscript flags, such as ${array[(r)pattern]}.
-// For parsed subscripts, X is a [*Word] when a pattern is present.
+// FlagsArithm represents zsh subscript flags attached to an arithmetic expression,
+// such as ${array[(flags)expr]}.
 //
 // This node will only appear with [LangZsh].
 type FlagsArithm struct {
 	Flags *Lit
 	X     ArithmExpr
-
-	spelling *zshPatternSpelling
 }
 
 func (z *FlagsArithm) Pos() Pos { return posAddCol(z.Flags.Pos(), -1) }

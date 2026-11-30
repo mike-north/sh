@@ -212,7 +212,7 @@ func (p *Parser) arithmExprValue(compact bool) ArithmExpr {
 			break
 		}
 		pe := &ParamExp{Short: true, Param: l}
-		pe.Index, _ = p.eitherIndex()
+		pe.Index = p.eitherIndex()
 		x = p.wordOne(pe)
 	case bckQuote:
 		if p.quote == arithmExprLet && p.openBquotes > 0 {

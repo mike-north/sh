@@ -16,6 +16,7 @@ import (
 	"testing/iotest"
 
 	"github.com/go-quicktest/qt"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 func TestPrintFiles(t *testing.T) {
@@ -1464,34 +1465,36 @@ func TestZshReverseSubscript(t *testing.T) {
 		kinds    string
 		parts    []string
 		rangeEnd string
+		printed  string // default formatting, if different from expr
 	}{
-		{"${a[(r)${b[1]}]}", "P", []string{"${b[1]}"}, ""},
-		{"${a[(r)foo[ab]]}", "L", []string{"foo[ab]"}, ""},
-		{"${a[(r)$(printf a,b)]}", "C", []string{"$(printf a,b)"}, ""},
-		{"${a[(r)foo*]}", "L", []string{"foo*"}, ""},
-		{"${a[(r)foo[0-9]]}", "L", []string{"foo[0-9]"}, ""},
-		{"${a[(r)$needle]}", "P", []string{"$needle"}, ""},
-		{"${a[(r)\"a]b\"]}", "D", []string{"\"a]b\""}, ""},
-		{"${a[(r)'a,b']}", "S", []string{"'a,b'"}, ""},
-		{"${a[(r)a\\,b]}", "L", []string{"a\\,b"}, ""},
-		{"${a[(I)x,(I)y]}", "L", []string{"x"}, "(I)y"},
-		{"${a[(r)x,5]}", "L", []string{"x"}, "5"},
-		{"${a[(r)$(printf foo)]}", "C", []string{"$(printf foo)"}, ""},
-		{"${a[(r)foo[[:alpha:]]]}", "L", []string{"foo[[:alpha:]]"}, ""},
-		{"${a[(r)foo", "", nil, ""},
-		{"${a[(r)$((1, 2))]}", "A", []string{"$((1, 2))"}, ""},
-		{"${a[(r)`printf a,b`]}", "C", []string{"`printf a,b`"}, ""},
-		{"${a[(r)[${b[1]},]]}", "LPL", []string{"[", "${b[1]}", ",]"}, ""},
-		{"${a[(r)(foo?|bar)#~^foo7]}", "L", []string{"(foo?|bar)#~^foo7"}, ""},
-		{"${a[(r)café$needle]}", "LP", []string{"café", "$needle"}, ""},
-		{"${a[(r)$b[ 1 ]x]}", "PL", []string{"$b[ 1 ]", "x"}, ""},
-		{"${a[(r)\r\nfoo]}", "L", []string{"\r\nfoo"}, ""},
-		{"\"${a[(r)\"a]b\"]}\"", "D", []string{"\"a]b\""}, ""},
-		{"${a[(r)$((1+2))]}", "A", []string{"$((1+2))"}, ""},
-		{"${a[(r)$(printf\t  foo )]}", "C", []string{"$(printf\t  foo )"}, ""},
-		{"${a[(r)\\\nfoo]}", "L", []string{"\\\nfoo"}, ""},
-		{"${a[(r)[${b[(r)*]},]]}", "LPL", []string{"[", "${b[(r)*]}", ",]"}, ""},
-		{"${a[(r)]}", "", []string{}, ""},
+		{"${a[(r)${b[1]}]}", "P", []string{"${b[1]}"}, "", ""},
+		{"${a[(r)foo[ab]]}", "L", []string{"foo[ab]"}, "", ""},
+		{"${a[(r)$(printf a,b)]}", "C", []string{"$(printf a,b)"}, "", ""},
+		{"${a[(r)foo*]}", "L", []string{"foo*"}, "", ""},
+		{"${a[(r)foo[0-9]]}", "L", []string{"foo[0-9]"}, "", ""},
+		{"${a[(r)$needle]}", "P", []string{"$needle"}, "", ""},
+		{"${a[(r)\"a]b\"]}", "D", []string{"\"a]b\""}, "", ""},
+		{"${a[(r)'a,b']}", "S", []string{"'a,b'"}, "", ""},
+		{"${a[(r)a\\,b]}", "L", []string{"a\\,b"}, "", ""},
+		{"${a[(I)x,(I)y]}", "L", []string{"x"}, "(I)y", ""},
+		{"${a[(r)x,5]}", "L", []string{"x"}, "5", ""},
+		{"${a[(r)$(printf foo)]}", "C", []string{"$(printf foo)"}, "", ""},
+		{"${a[(r)foo[[:alpha:]]]}", "L", []string{"foo[[:alpha:]]"}, "", ""},
+		{"${a[(r)foo", "", nil, "", ""},
+		{"${a[(r)$((1, 2))]}", "A", []string{"$((1, 2))"}, "", ""},
+		{"${a[(r)`printf ${b[1]}`]}", "C", []string{"`printf ${b[1]}`"}, "", "${a[(r)$(printf ${b[1]})]}"},
+		{"${a[(r)[${b[1]},]]}", "LPL", []string{"[", "${b[1]}", ",]"}, "", ""},
+		{"${a[(r)(foo?|bar)#~^foo7]}", "L", []string{"(foo?|bar)#~^foo7"}, "", ""},
+		{"${a[(r)café$needle]}", "LP", []string{"café", "$needle"}, "", ""},
+		{"${a[(r)$b[(r)foo ]x]}", "PL", []string{"$b[(r)foo ]", "x"}, "", ""},
+		{"$a[(r)foo ]", "L", []string{"foo "}, "", ""},
+		{"${a[(r)\r\nfoo]}", "L", []string{"\r\nfoo"}, "", ""},
+		{"\"${a[(r)\"a]b\"]}\"", "D", []string{"\"a]b\""}, "", ""},
+		{"${a[(r)$((1+2))]}", "A", []string{"$((1+2))"}, "", "${a[(r)$((1 + 2))]}"},
+		{"${a[(r)$(printf\t  foo )]}", "C", []string{"$(printf\t  foo )"}, "", "${a[(r)$(printf foo)]}"},
+		{"${a[(r)\\\nfoo]}", "L", []string{"\\\nfoo"}, "", ""},
+		{"${a[(r)[${b[(r)*]},]]}", "LPL", []string{"[", "${b[(r)*]}", ",]"}, "", ""},
+		{"${a[(r)]}", "", []string{}, "", ""},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
 			const prefix = "echo "
@@ -1515,6 +1518,9 @@ func TestZshReverseSubscript(t *testing.T) {
 				case *CallExpr:
 					calls = append(calls, node.Args[0].Lit())
 				case *ParamExp:
+					if node.Short && node.Rbrace.IsValid() {
+						t.Errorf("short parameter expansion has Rbrace %v", node.Rbrace)
+					}
 					if outer == nil {
 						outer = node
 					}
@@ -1531,7 +1537,11 @@ func TestZshReverseSubscript(t *testing.T) {
 			if got := span(outer); got != wantExpr {
 				t.Errorf("outer parameter expansion span = %q, want %q", got, wantExpr)
 			}
-			wantIndex := wantExpr[strings.IndexByte(wantExpr, '[')+1 : len(wantExpr)-2]
+			indexEnd := len(wantExpr) - len("]}")
+			if outer.Short {
+				indexEnd++
+			}
+			wantIndex := wantExpr[strings.IndexByte(wantExpr, '[')+1 : indexEnd]
 			if got := span(outer.Index); got != wantIndex {
 				t.Errorf("index span = %q, want %q", got, wantIndex)
 			}
@@ -1600,11 +1610,35 @@ func TestZshReverseSubscript(t *testing.T) {
 				if err := NewPrinter(KeepPadding(padding)).Print(&out, file); err != nil {
 					t.Fatal(err)
 				}
-				if got := out.String(); got != source {
-					t.Errorf("KeepPadding(%t): got %q, want %q", padding, got, source)
+				printed := out.String()
+				if !padding || tc.printed == "" {
+					want := prefix + cmp.Or(tc.printed, tc.expr) + "\n"
+					if printed != want {
+						t.Errorf("KeepPadding(%t): got %q, want %q", padding, printed, want)
+					}
 				}
+				reparsed, err := parser.Parse(strings.NewReader(printed), "")
+				if err != nil {
+					t.Fatalf("KeepPadding(%t): reparse %q: %v", padding, printed, err)
+				}
+				// Like other words, patterns print backquotes as dollar-parentheses.
+				qt.Check(t, qt.CmpEquals(reparsed, file, cmpOpt,
+					cmpopts.IgnoreFields(CmdSubst{}, "Backquotes")),
+					qt.Commentf("KeepPadding(%t) printed %q", padding, printed))
 			}
 		})
+	}
+}
+
+func TestZshShortIndexLeavesRbraceUnset(t *testing.T) {
+	t.Parallel()
+	file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader("echo $a[ 1 ]"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	param := file.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*ParamExp)
+	if !param.Short || param.Index == nil || param.Rbrace.IsValid() {
+		t.Fatalf("expected a short indexed expansion without Rbrace, got %#v", param)
 	}
 }
 

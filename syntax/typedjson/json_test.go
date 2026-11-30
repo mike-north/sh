@@ -25,8 +25,9 @@ var update = flag.Bool("u", false, "update output files")
 func TestRoundtripZsh(t *testing.T) {
 	t.Parallel()
 
-	// ${a[(r)foo]} produces a FlagsArithm node, which only appears with zsh.
-	src := "echo ${a[(r)foo]}\n"
+	// A reconstructed pattern word prints the same as a parsed one.
+	const src = "echo ${a[(r)foo[0-9]$((1,2))]}\n"
+	const want = "echo ${a[(r)foo[0-9]$((1, 2))]}\n"
 	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
 	node, err := parser.Parse(strings.NewReader(src), "")
 	qt.Assert(t, qt.IsNil(err))
@@ -37,9 +38,11 @@ func TestRoundtripZsh(t *testing.T) {
 	node2, err := typedjson.Decode(&buf)
 	qt.Assert(t, qt.IsNil(err))
 
-	sb := new(strings.Builder)
-	qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(sb, node2)))
-	qt.Assert(t, qt.Equals(sb.String(), src))
+	for _, node := range []syntax.Node{node, node2} {
+		var printed strings.Builder
+		qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, node)))
+		qt.Check(t, qt.Equals(printed.String(), want))
+	}
 }
 
 // allNodeNames lists the name of every [syntax.Node] type,

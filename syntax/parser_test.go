@@ -468,10 +468,7 @@ func confirmParse(in, cmd string, wantErr bool) func(*testing.T) {
 	}
 }
 
-var cmpOpt = cmp.Options{
-	cmp.FilterValues(func(p1, p2 Pos) bool { return true }, cmp.Ignore()),
-	cmp.AllowUnexported(FlagsArithm{}, zshPatternSpelling{}),
-}
+var cmpOpt = cmp.FilterValues(func(p1, p2 Pos) bool { return true }, cmp.Ignore())
 
 func singleParse(p *Parser, in string, want *File) func(t *testing.T) {
 	return func(t *testing.T) {
