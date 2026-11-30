@@ -52,8 +52,8 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"split bracket after empty quote in delimiter", "cat <<''$\\\n[1]\nbody\n$[1]\n", "body\n", langResolvedVariants, ""},
 		{"Zsh heredoc bracket arithmetic", "cat <<EOF\n$\\\n[1+2]\nEOF\n", "3\n", LangBash | LangBats | LangZsh, ""},
 		{"Zsh unquoted bracket arithmetic", printf + "$\\\n[1+2]\n", "<3>\n", LangBash | LangBats | LangZsh, ""},
-		{"quoted substitution operand", "x=ok; " + printf + "\"${x:+$\\\n(printf fine)}\"\n", "<fine>\n", langResolvedVariants, "<$(printf fine)>\n"},
-		{"quoted brace operand", "x=ok; " + printf + "\"${x:+$\\\n{x}}\"\n", "<ok>\n", langResolvedVariants, "<{x}>\n"},
+		{"quoted substitution operand", "x=ok; " + printf + "\"${x:+$\\\n(printf fine)}\"\n", "<fine>\n", langResolvedVariants &^ LangZsh, "<$(printf fine)>\n"},
+		{"quoted brace operand", "x=ok; " + printf + "\"${x:+$\\\n{x}}\"\n", "<ok>\n", langResolvedVariants &^ LangZsh, "<{x}>\n"},
 		{"unquoted substitution operand", "x=ok; " + printf + "${x:+$\\\n(printf fine)}\n", "<fine>\n", langResolvedVariants, ""},
 		{"split slice", "x=ok; if :; then\n    " + printf + "\"$\\\n{x:0:2}\"\nfi\n", "<ok>\n", langResolvedVariants &^ LangPOSIX, "<{x:0:2}>\n"},
 		{"split length prefix", "x=abc; " + printf + "\"${#\\\nx}\"\n", "<3>\n", langResolvedVariants &^ LangZsh, ""},
@@ -61,18 +61,17 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"continued hash with default", "set -- 1 2; " + printf + "\"${#\\\n-fallback}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued special length", continuedSpecialLength, "<1>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued count with question operator", "set -- one two; " + printf + "\"${#\\\n?\\\nerror}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
-		{"continued background default", printf + "\"${!\\\n-A}\"\n", "<A>\n", langResolvedVariants, "<0>\n"},
-		{"continued background default operand", printf + "\"${!\\\n-\\\nA}\"\n", "<A>\n", langResolvedVariants, "<0>\n"},
+		{"continued background default", printf + "\"${!\\\n-A}\"\n", "<A>\n", langResolvedVariants &^ LangZsh, "<0>\n"},
+		{"continued background default operand", printf + "\"${!\\\n-\\\nA}\"\n", "<A>\n", langResolvedVariants &^ LangZsh, "<0>\n"},
 		{"continued width", "foo=x; " + printf + "\"${%\\\nfoo}\"\n", "<1>\n", LangMirBSDKorn, ""},
 		{"continued existence", "foo=x; " + printf + "\"${+\\\nfoo}\"\n", "<1>\n", LangZsh, ""},
-		{"continued Zsh option", "x=ab; " + printf + "\"${=\\\n=x}\"\n", "<ab>\n", LangZsh, ""},
 		{"continued name list", "foo=x; " + printf + "\"${!foo@\\\n}\"\n", "<foo>\n", langBashLike, ""},
-		{"special parameter end", "false\n" + printf + "\"${?\\\n}\"\n", "<1>\n", langResolvedVariants, ""},
+		{"special parameter end", "false\n" + printf + "\"${?\\\n}\"\n", "<1>\n", langResolvedVariants &^ LangZsh, ""},
 		{"CR after backslash pair", printf + "a\\\\\r\necho next\n", "<a\\\r>\nnext\n", langResolvedVariants, ""},
 		{"escaped CR in delimiter", "cat <<EOF\\\r\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
 		{"quoted CR in delimiter", "cat <<'EOF\r'\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
-		{"split parameter operator", "unset x; " + printf + "\"${x:\\\n-1}\"\n", "<1>\n", langResolvedVariants, ""},
-		{"continued arithmetic default", "x=23; " + printf + "$((${x:\\\n-1}+1))\n", "<24>\n", langResolvedVariants, ""},
+		{"split parameter operator", "unset x; " + printf + "\"${x:\\\n-1}\"\n", "<1>\n", langResolvedVariants &^ LangZsh, ""},
+		{"continued arithmetic default", "x=23; " + printf + "$((${x:\\\n-1}+1))\n", "<24>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued parameter prefix", "x=abc; " + printf + "\"${\\\n#x}\"\n", "<3>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued parameter position", "x=ok; echo $\\\n{\\\nx}\n", "ok\n", langResolvedVariants, ""},
 	} {
@@ -84,7 +83,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 					opts = append(opts, ParseNestingLimit(8))
 				}
 				parser := NewParser(opts...)
-				printer := NewPrinter()
+				printer := NewPrinter(PrinterVariant(lang))
 				sources := []string{tc.source}
 				for pass := range 3 {
 					file, err := parser.Parse(newStrictReader(sources[pass]), "")
@@ -495,7 +494,9 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 		{"?,,", 0, true},
 		{"#,,", 0, true},
 	} {
-		for lang := range langResolvedVariants.bits() {
+		// Zsh uses the base grammar for braced parameters. Its corresponding
+		// sources are checked by TestZshParameterContinuation.
+		for lang := range (langResolvedVariants &^ LangZsh).bits() {
 			t.Run(tc.compact+"/"+lang.String(), func(t *testing.T) {
 				p := NewParser(Variant(lang))
 				source := func(exp string) string {
@@ -506,12 +507,6 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 				qt.Assert(t, qt.Equals(wantErr == nil, lang.in(tc.langs)), qt.Commentf("%v", wantErr))
 				for i := 0; i <= len(tc.compact); i++ {
 					src := source(tc.compact[:i] + "\\\n" + tc.compact[i:])
-					if lang == LangZsh && (i == 0 || strings.HasSuffix(tc.compact[:i], "#") ||
-						strings.HasSuffix(tc.compact[:i], "%") || strings.HasSuffix(tc.compact[:i], "^") ||
-						strings.HasSuffix(tc.compact[:i], ")")) {
-						// The Zsh prefix fixtures cover the base grammar here.
-						continue
-					}
 					got, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
 					msg := qt.Commentf("input: %q", src)
 					qt.Assert(t, qt.CmpEquals(err, wantErr, cmpOpt), msg)
@@ -555,7 +550,7 @@ func TestContinuedHashParameterOperators(t *testing.T) {
 			for lang := range (langResolvedVariants &^ LangZsh).bits() {
 				t.Run(lang.String()+"/"+exp, func(t *testing.T) {
 					parser := NewParser(Variant(lang))
-					printer := NewPrinter()
+					printer := NewPrinter(PrinterVariant(lang))
 					source := func(continuation string) string {
 						return command + "\"${" + continuation + exp + "}\"\n"
 					}

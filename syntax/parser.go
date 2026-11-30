@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // ParserOption is a function which can be passed to NewParser
@@ -514,8 +515,8 @@ type Parser struct {
 	recoveredErrors  int
 	recoverErrorsMax int
 
-	forbidNested   bool
-	zshParamQuoted bool
+	forbidNested bool
+	zshParam     bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -613,7 +614,7 @@ func (p *Parser) reset() {
 	p.r, p.w = 0, 0
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
-	p.zshParamQuoted = false
+	p.zshParam = false
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1500,10 +1501,10 @@ func (p *Parser) dblQuoted() *DblQuoted {
 // as a literal.
 func (p *Parser) paramExp() *ParamExp {
 	old := p.quote
-	if p.lang.in(LangZsh) {
-		quoted := p.zshParamQuoted
-		p.zshParamQuoted = p.zshDoubleQuoted()
-		defer func() { p.zshParamQuoted = quoted }()
+	oldZshParam := p.zshParam
+	restore := func() {
+		p.quote = old
+		p.zshParam = oldZshParam
 	}
 	p.quote = runeByRune
 	// [ParamExp.Short] means we are parsing $exp rather than ${exp}.
@@ -1512,8 +1513,8 @@ func (p *Parser) paramExp() *ParamExp {
 		Short:  p.tok == dollar,
 	}
 	zsh := p.lang.in(LangZsh)
-	// Zsh prefix continuations retain the base grammar (sh-ast#125).
-	zshPrefixContinuation := !pe.Short && zsh && p.r == escNewl
+	zshBraced := zsh && !pe.Short
+	p.zshParam = oldZshParam || zshBraced
 	if !pe.Short && p.r == '(' {
 		p.checkLang(pe.Pos(), LangZsh, `parameter expansion flags`)
 		// For now, for simplicity, we parse flags as just a literal.
@@ -1530,80 +1531,32 @@ func (p *Parser) paramExp() *ParamExp {
 			p.matchingErr(lparen, leftParen, rightParen)
 		}
 		pe.Flags = p.lit(p.pos, p.val)
-		zshPrefixContinuation = p.rune() == escNewl
+		p.rune()
 	}
-	// Zsh-only prefixes that change how the parameter is expanded.
-	// They may appear in any combination, like ${=^name}.
-	// Doubling the rune (${==a}, ${~~a}, ${^^a}) forces the option off.
-zshPrefixLoop:
-	for zsh {
-		var field *OptState
-		switch p.r {
-		case '=':
-			field = &pe.Split
-		case '~':
-			field = &pe.GlobSubst
-		case '^':
-			field = &pe.RcExpand
-		default:
-			break zshPrefixLoop
-		}
-		r := p.r
-		state := OptOn
-		if pe.Short {
-			next, after := p.peekTwo()
-			check := next
-			if rune(next) == r {
-				state = OptOff
-				check = after
-			}
-			if check != '=' && check != '~' && check != '^' && !paramNameStartRune(check) {
-				break zshPrefixLoop
-			}
-			if state == OptOff {
-				p.rune()
-			}
-			p.rune()
-		} else {
-			pos := p.nextPos()
-			p.rune()
-			var second Pos
-			if r != '^' {
-				p.skipEscNewl()
-			}
-			if p.r == r {
-				state, second = OptOff, p.nextPos()
-				p.rune()
-				if r != '^' {
-					p.skipEscNewl()
-				}
-			}
-			if r == '^' && p.r == escNewl {
-				zshPrefixContinuation = true
-			}
-			if p.r == '}' || p.r == runeEOF {
-				// With no parameter, '=' is an assignment operator
-				// and a second '=' is its operand, as in ${==}.
-				switch r {
-				case '=':
-					pe.Exp = &Expansion{Op: AssignUnset}
-					if state == OptOff {
-						pe.Exp.Word = p.wordOne(p.singleRuneLit(second, "="))
-					}
-					p.tok = assgn
-					return p.paramExpEnd(pe, old)
-				case '^':
-					p.checkLang(pos, langBashLike, "this expansion operator")
-				default:
-					p.posErr(pos, "not a valid parameter expansion operator: %#q", string(r))
-				}
-				return p.paramExpEnd(pe, old)
-			}
-		}
-		*field = state
+	if zsh {
+		p.zshParamOptions(pe)
 	}
 	var lengthPos Pos
-	if !pe.Short || p.lang.in(LangZsh) {
+	if zshBraced {
+		// Keep the original Zsh parameter grammar across raw continuations.
+		// Continuation-aware Zsh disambiguation is tracked in sh-ast#125.
+		switch p.r {
+		case '#':
+			pe.Length = p.zshParamNameStart()
+		case '%':
+			if p.zshParamNameStart() {
+				p.checkLang(pe.Pos(), LangMirBSDKorn, "`${%%foo}`")
+				pe.Width = true
+			}
+		case '!':
+			if p.zshParamNameStart() {
+				p.checkLang(pe.Pos(), langBashLike|LangMirBSDKorn, "`${!foo}`")
+				pe.Excl = true
+			}
+		case '+':
+			pe.IsSet = p.zshParamNameStart()
+		}
+	} else if !pe.Short || zsh {
 		// Prefixes, like ${#name} to get the length of a variable.
 		// Note that zsh allows the short forms $#name and $+name too,
 		// but not $%name nor $!name.
@@ -1614,11 +1567,7 @@ zshPrefixLoop:
 				pe.Length = p.shortParamNameStart()
 				break
 			}
-			if p.rune() == escNewl && zsh {
-				pe.Param = p.lit(lengthPos, "#")
-				zshPrefixContinuation = true
-				break
-			}
+			p.rune()
 			r := p.skipEscNewl()
 			if r != '#' {
 				pe.Length = longParamNameStart(r)
@@ -1629,21 +1578,12 @@ zshPrefixLoop:
 			}
 
 			hashPos := p.nextPos()
-			if p.rune() == escNewl && zsh {
-				pe.Length = true
-				pe.Param = p.lit(hashPos, "#")
-				zshPrefixContinuation = true
-				break
-			}
+			p.rune()
 			if r := p.skipEscNewl(); r == '}' || r == runeEOF {
 				// ${##} is the length of the argument count.
 				pe.Length = true
 				pe.Param = p.singleRuneLit(hashPos, "#")
 				break
-			}
-			if zsh {
-				// Zsh permits an omitted parameter before compact ##.
-				return p.paramExpWithOp(pe, old, lengthPos, dblHash)
 			}
 			// The first hash is the special parameter; the next one
 			// or two hashes form the prefix-removal operator.
@@ -1653,7 +1593,7 @@ zshPrefixLoop:
 				p.rune()
 				op = dblHash
 			}
-			return p.paramExpWithOp(pe, old, hashPos, op)
+			return p.paramExpWithOp(pe, restore, hashPos, op)
 		case '%', '+':
 			if pe.Short {
 				if p.r == '+' && p.shortParamNameStart() {
@@ -1662,17 +1602,10 @@ zshPrefixLoop:
 				break
 			}
 			pos := p.nextPos()
-			join := !zsh || p.r == '+'
-			op := p.paramTokenJoining(p.r, join)
-			if join {
-				p.skipEscNewl()
-			}
-			if op == dblPerc || !longParamNameStart(p.r) {
-				if !p.lang.in(LangZsh) {
-					p.posErr(pos, "invalid parameter name")
-					return p.paramExpEnd(pe, old)
-				}
-				return p.paramExpWithOp(pe, old, pos, op)
+			op := p.paramToken(p.r)
+			if op == dblPerc || !longParamNameStart(p.skipEscNewl()) {
+				p.posErr(pos, "invalid parameter name")
+				return p.paramExpEnd(pe, restore)
 			}
 			if op == perc {
 				p.checkLang(pe.Pos(), LangMirBSDKorn, "`${%%foo}`")
@@ -1696,7 +1629,7 @@ zshPrefixLoop:
 			}
 		}
 	}
-	if !pe.Short && pe.Length && (p.r == '?' || p.r == '-') {
+	if !zshBraced && !pe.Short && pe.Length && (p.r == '?' || p.r == '-') {
 		// Decide between a length like ${#?} and a suffix like ${#?err}
 		// using the next logical rune, after removing continuations.
 		r, pos := p.r, p.nextPos()
@@ -1708,13 +1641,13 @@ zshPrefixLoop:
 			if r == '-' {
 				op = minus
 			}
-			return p.paramExpWithOp(pe, old, pos, op)
+			return p.paramExpWithOp(pe, restore, pos, op)
 		}
 		pe.Param = p.singleRuneLit(pos, string(r))
 	}
 	if pe.Param == nil {
 		if pe = p.paramExpParameter(pe, lengthPos); pe == nil {
-			p.quote = old
+			restore()
 			return nil // just "$"
 		}
 	}
@@ -1726,13 +1659,13 @@ zshPrefixLoop:
 			p.rune()
 			pe.Index = p.eitherIndex()
 		}
-		p.quote = old
+		restore()
 		p.next()
 		return pe
 	}
 	// Index expressions like ${foo[1]}. Note that expansion suffixes can be combined,
 	// like ${foo[@]//replace/with}.
-	if !zshPrefixContinuation {
+	if !zshBraced {
 		p.skipEscNewl()
 	}
 	if p.r == '[' {
@@ -1748,14 +1681,14 @@ zshPrefixLoop:
 	}
 	tokRune := p.r
 	p.pos = p.nextPos()
-	p.tok = p.paramTokenJoining(p.r, !zshPrefixContinuation)
+	p.tok = p.paramTokenJoining(p.r, !zshBraced)
 	if p.tok == rightBrace {
 		pe.Rbrace = p.pos
-		p.quote = old
+		restore()
 		p.next()
 		return pe
 	}
-	if !zshPrefixContinuation {
+	if !zshBraced {
 		p.skipEscNewl()
 	}
 	if p.tok != _EOF && (pe.Length || pe.Width || pe.IsSet) {
@@ -1794,7 +1727,7 @@ zshPrefixLoop:
 					p.newLit(p.r)
 				}
 			}
-			p.quote = old
+			restore()
 			p.next()
 			return pe
 		}
@@ -1811,7 +1744,7 @@ zshPrefixLoop:
 		}
 		// Need to use a different matched style so arithm errors
 		// get reported correctly
-		p.quote = old
+		restore()
 		pe.Rbrace = p.pos
 		p.matchedArithm(pe.Dollar, dollBrace, rightBrace)
 		return pe
@@ -1853,22 +1786,75 @@ zshPrefixLoop:
 			p.curErr("not a valid parameter expansion operator: %#q", string(tokRune))
 		}
 	}
-	return p.paramExpEnd(pe, old)
+	return p.paramExpEnd(pe, restore)
 }
 
-func (p *Parser) paramExpWithOp(pe *ParamExp, old quoteState, pos Pos, op token) *ParamExp {
+func (p *Parser) paramExpWithOp(pe *ParamExp, restore func(), pos Pos, op token) *ParamExp {
 	p.pos, p.tok = pos, op
 	pe.Exp = p.paramExpExp()
-	return p.paramExpEnd(pe, old)
+	return p.paramExpEnd(pe, restore)
 }
 
-func (p *Parser) paramExpEnd(pe *ParamExp, old quoteState) *ParamExp {
+func (p *Parser) paramExpEnd(pe *ParamExp, restore func()) *ParamExp {
 	if p.tok != _EOF && p.tok != rightBrace {
-		p.tok = p.paramToken(p.skipEscNewl())
+		if !p.zshParam {
+			p.skipEscNewl()
+		}
+		p.tok = p.paramTokenJoining(p.r, !p.zshParam)
 	}
-	p.quote = old
+	restore()
 	pe.Rbrace = p.matched(pe.Dollar, dollBrace, rightBrace)
 	return pe
+}
+
+func (p *Parser) zshParamOptions(pe *ParamExp) {
+	// Zsh-only prefixes that change how the parameter is expanded.
+	// They may appear in any combination, like ${=^name}.
+	// Doubling the rune (${==a}, ${~~a}, ${^^a}) forces the option off.
+zshPrefixLoop:
+	for {
+		var field *OptState
+		switch p.r {
+		case '=':
+			field = &pe.Split
+		case '~':
+			field = &pe.GlobSubst
+		case '^':
+			field = &pe.RcExpand
+		default:
+			break zshPrefixLoop
+		}
+		next, after := p.peekTwo()
+		state := OptOn
+		check := next
+		if rune(next) == p.r {
+			state = OptOff
+			check = after
+		}
+		if check == utf8.RuneSelf || check == '}' {
+			break zshPrefixLoop
+		}
+		// For the short form, only treat as a prefix if followed by something
+		// that could start a parameter name or another zsh prefix.
+		if pe.Short && check != '=' && check != '~' && check != '^' &&
+			!paramNameStartRune(check) {
+			break zshPrefixLoop
+		}
+		if state == OptOff {
+			p.rune() // consume the first of the doubled pair
+		}
+		p.rune()
+		*field = state
+	}
+}
+
+func (p *Parser) zshParamNameStart() bool {
+	r := p.peek()
+	if paramNameStartRune(r) || r == '"' || r == utf8.RuneSelf {
+		p.rune()
+		return true
+	}
+	return false
 }
 
 func longParamNameStart(r rune) bool {
@@ -1955,17 +1941,27 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 	// The parameter name itself, like $foo or $?.
 	switch p.r {
 	case '?', '-':
-		if pe.Short && pe.Length && p.peek() != '}' {
+		if (pe.Short || p.zshParam) && pe.Length && p.peek() != '}' {
 			// actually ${#-default}, not ${#-}; fix the ambiguity
 			pe.Length = false
-			pe.Param = p.singleRuneLit(lengthPos, "#")
+			if p.zshParam {
+				pos := p.nextPos()
+				pe.Param = p.lit(posAddCol(pos, -1), "#")
+				pe.Param.ValueEnd = pos
+			} else {
+				pe.Param = p.singleRuneLit(lengthPos, "#")
+			}
 			break
 		}
 		fallthrough
 	case '@', '*', '#', '!', '$':
 		r, pos := p.r, p.nextPos()
 		p.rune()
-		pe.Param = p.singleRuneLit(pos, string(r))
+		if p.zshParam {
+			pe.Param = p.lit(pos, string(r))
+		} else {
+			pe.Param = p.singleRuneLit(pos, string(r))
+		}
 	default:
 		// Note that $1a is equivalent to ${1}a, but ${1a} is not.
 		// POSIX Shell says the latter is unspecified behavior, so match Bash's behavior.
@@ -1973,7 +1969,11 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 		if pe.Short && singleRuneParam(p.r) {
 			p.val = string(p.r)
 			p.rune()
-			pe.Param = p.singleRuneLit(pos, p.val)
+			if p.zshParam {
+				pe.Param = p.lit(pos, p.val)
+			} else {
+				pe.Param = p.singleRuneLit(pos, p.val)
+			}
 			return pe
 		} else {
 			for p.newLit(p.r); p.r != runeEOF; p.rune() {

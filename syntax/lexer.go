@@ -714,8 +714,7 @@ func (p *Parser) dqToken(r rune) token {
 }
 
 func (p *Parser) zshDoubleQuoted() bool {
-	return p.lang.in(LangZsh) && (p.quote == dblQuotes ||
-		p.zshParamQuoted && p.quote&(paramExpExp|paramExpRepl) != 0)
+	return p.lang.in(LangZsh) && !p.zshParam && p.quote == dblQuotes
 }
 
 func (p *Parser) dollarToken(quoted bool) token {
@@ -723,7 +722,7 @@ func (p *Parser) dollarToken(quoted bool) token {
 	// introduces. Keep p.pos at the original dollar.
 	r := p.rune()
 	continuedDollar := r == escNewl
-	if continuedDollar {
+	if continuedDollar && !p.zshParam {
 		r = p.skipEscNewl()
 		if p.zshDoubleQuoted() {
 			// Zsh recognizes these openers inside double quotes only
@@ -758,14 +757,14 @@ func (p *Parser) dollarToken(quoted bool) token {
 		p.rune()
 		// Keep the base's Zsh reading when a continuation follows `${`.
 		// Zsh disambiguation at this boundary is tracked in sh-ast#125.
-		if !p.lang.in(LangZsh) || continuedDollar {
+		if !p.lang.in(LangZsh) || continuedDollar && !p.zshParam {
 			p.skipEscNewl()
 		}
 		return dollBrace
 	case '[':
 		// Bracket arithmetic in a heredoc body is independent of the
 		// literal spelling of a heredoc delimiter.
-		if p.lang.in(langBashLike|LangZsh) && !p.forbidNested &&
+		if p.lang.in(langBashLike|LangZsh) && !p.zshParam && !p.forbidNested &&
 			p.tok != hdoc && p.tok != dashHdoc {
 			p.rune()
 			return dollBrack

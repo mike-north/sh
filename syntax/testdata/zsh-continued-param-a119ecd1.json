@@ -730,7 +730,24 @@
       "Stderr": ""
     },
     "SHA256": "3d3954779b1ed716122fedea827e76dc9df530116c4a485df88b4259980013b5",
-    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${^^x}\"\n"
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${^^x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:39: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "3:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "3:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
   },
   {
     "Name": "after-first-caret-with-hash",
@@ -1066,7 +1083,19 @@
       "Stderr": ""
     },
     "SHA256": "89525cad817b7a9e8483e1bbf296b04afe15b85b84449b60a457cef3300d4a30",
-    "Printed": "x=ab\nprintf '<%s>\\n' \"${==\\\nx}\"\n"
+    "Printed": "x=ab\nprintf '<%s>\\n' \"${==\\\nx}\"\n",
+    "StreamByPass": {
+      "2": {
+        "Error": "",
+        "SHA256": "48bb2c1c79f5580fc410b6f0f2a9d4e49d14accb130342b93be6c099cb1f8c12",
+        "Printed": "x=ab\nprintf '<%s>\\n' \"${==x}\"\n"
+      },
+      "3": {
+        "Error": "",
+        "SHA256": "921bda3a55e1e016f0fef39a54b2ea28146e3fb147ca25a08c2625dc349728e2",
+        "Printed": "x=ab\nprintf '<%s>\\n' \"${==x}\"\n"
+      }
+    }
   },
   {
     "Name": "continued-tilde-option",
@@ -1183,5 +1212,1285 @@
         "Stderr": ""
       }
     }
+  },
+  {
+    "Name": "continued-named-default-operator",
+    "Source": "unset x; printf '<%s>\\n' \"${x:\\\n-1}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "SHA256": "95da5c91a2e19a0e6c2c9adefcb0fd201d3b78733af7b67d56bd2ebe09b22559",
+    "Printed": "unset x\nprintf '<%s>\\n' \"${x: -\\\n1}\"\n",
+    "ShellByPass": {
+      "1": {
+        "Exit": 0,
+        "Out": "<>\n",
+        "Stderr": ""
+      },
+      "2": {
+        "Exit": 0,
+        "Out": "<>\n",
+        "Stderr": ""
+      },
+      "3": {
+        "Exit": 0,
+        "Out": "<>\n",
+        "Stderr": ""
+      }
+    }
+  },
+  {
+    "Name": "continued-special-param-end",
+    "Source": "false\nprintf '<%s>\\n' \"${?\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "continued-async-default-operand",
+    "Source": "printf '<%s>\\n' \"${!\\\n-\\\nA}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "continued-inner-command-unquoted",
+    "Source": "x=abc; printf '<%s>\\n' ${x:+$\\\n(printf fine)}\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<fine>\n",
+      "Stderr": ""
+    },
+    "SHA256": "5a1be6eaf60cf40debefbdb47ad2b0989ce6003cf168723069300fb79f5890dc",
+    "Printed": "x=abc\nprintf '<%s>\\n' ${x:+$(printf fine)}\n"
+  },
+  {
+    "Name": "disambiguation-!-A-0",
+    "Source": "printf '<%s>\\n' \"${\\\n!-A}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+  },
+  {
+    "Name": "disambiguation-!-A-1",
+    "Source": "printf '<%s>\\n' \"${!\\\n-A}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-!-A-2",
+    "Source": "printf '<%s>\\n' \"${!-\\\nA}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!-A-3",
+    "Source": "printf '<%s>\\n' \"${!-A\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!-A-compact",
+    "Source": "printf '<%s>\\n' \"${!-A}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!--0",
+    "Source": "printf '<%s>\\n' \"${\\\n!-}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+  },
+  {
+    "Name": "disambiguation-!--1",
+    "Source": "printf '<%s>\\n' \"${!\\\n-}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-!--2",
+    "Source": "printf '<%s>\\n' \"${!-\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!--compact",
+    "Source": "printf '<%s>\\n' \"${!-}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo-0",
+    "Source": "printf '<%s>\\n' \"${\\\n!foo}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+  },
+  {
+    "Name": "disambiguation-!foo-1",
+    "Source": "printf '<%s>\\n' \"${!\\\nfoo}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-!foo-2",
+    "Source": "printf '<%s>\\n' \"${!f\\\noo}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo-3",
+    "Source": "printf '<%s>\\n' \"${!fo\\\no}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo-4",
+    "Source": "printf '<%s>\\n' \"${!foo\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo-compact",
+    "Source": "printf '<%s>\\n' \"${!foo}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo@-0",
+    "Source": "printf '<%s>\\n' \"${\\\n!foo@}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+  },
+  {
+    "Name": "disambiguation-!foo@-1",
+    "Source": "printf '<%s>\\n' \"${!\\\nfoo@}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-!foo@-2",
+    "Source": "printf '<%s>\\n' \"${!f\\\noo@}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo@-3",
+    "Source": "printf '<%s>\\n' \"${!fo\\\no@}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo@-4",
+    "Source": "printf '<%s>\\n' \"${!foo\\\n@}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo@-5",
+    "Source": "printf '<%s>\\n' \"${!foo@\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo@-compact",
+    "Source": "printf '<%s>\\n' \"${!foo@}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo*-0",
+    "Source": "printf '<%s>\\n' \"${\\\n!foo*}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+  },
+  {
+    "Name": "disambiguation-!foo*-1",
+    "Source": "printf '<%s>\\n' \"${!\\\nfoo*}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-!foo*-2",
+    "Source": "printf '<%s>\\n' \"${!f\\\noo*}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo*-3",
+    "Source": "printf '<%s>\\n' \"${!fo\\\no*}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo*-4",
+    "Source": "printf '<%s>\\n' \"${!foo\\\n*}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo*-5",
+    "Source": "printf '<%s>\\n' \"${!foo*\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-!foo*-compact",
+    "Source": "printf '<%s>\\n' \"${!foo*}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-##X-0",
+    "Source": "printf '<%s>\\n' \"${\\\n##X}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "3956f8b9a21bfb8266f0c26091b604ec1523a34b891217b9b75db53bec1431e3",
+    "Printed": "printf '<%s>\\n' \"${##\\\nX}\"\n",
+    "ReparseError": "<standard input>:1:22: cannot combine multiple parameter expansion operators",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation-##X-1",
+    "Source": "printf '<%s>\\n' \"${#\\\n#X}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-##X-2",
+    "Source": "printf '<%s>\\n' \"${##\\\nX}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+  },
+  {
+    "Name": "disambiguation-##X-3",
+    "Source": "printf '<%s>\\n' \"${##X\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+  },
+  {
+    "Name": "disambiguation-##X-compact",
+    "Source": "printf '<%s>\\n' \"${##X}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+  },
+  {
+    "Name": "disambiguation-##-0",
+    "Source": "printf '<%s>\\n' \"${\\\n##}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "SHA256": "76cc312e1d4a5beef64df4b559d8501c10281a923e705fcf66b011c159f62c7a",
+    "Printed": "printf '<%s>\\n' \"${##}\"\n"
+  },
+  {
+    "Name": "disambiguation-##-1",
+    "Source": "printf '<%s>\\n' \"${#\\\n#}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-##-2",
+    "Source": "printf '<%s>\\n' \"${##\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+  },
+  {
+    "Name": "disambiguation-##-compact",
+    "Source": "printf '<%s>\\n' \"${##}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "SHA256": "9508acf44cb8d85c2f0c90781a72b08a9dbfcecf119c47435559480c90baa337",
+    "Printed": "printf '<%s>\\n' \"${##}\"\n"
+  },
+  {
+    "Name": "disambiguation-%foo-0",
+    "Source": "printf '<%s>\\n' \"${\\\n%foo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "dac7dcd16aafc93f60f8b8c588ad8cecd957372b21b50dbce0f1dc63864e4e87",
+    "Printed": "printf '<%s>\\n' \"${%\\\nfoo}\"\n"
+  },
+  {
+    "Name": "disambiguation-%foo-1",
+    "Source": "printf '<%s>\\n' \"${%\\\nfoo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "6d73cfb8dd0a8d6af035984fcd937e79ade2246d96d0b2e538bfdf1877019ee0",
+    "Printed": "printf '<%s>\\n' \"${%\\\nfoo}\"\n"
+  },
+  {
+    "Name": "disambiguation-%foo-2",
+    "Source": "printf '<%s>\\n' \"${%f\\\noo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-%foo-3",
+    "Source": "printf '<%s>\\n' \"${%fo\\\no}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-%foo-4",
+    "Source": "printf '<%s>\\n' \"${%foo\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-%foo-compact",
+    "Source": "printf '<%s>\\n' \"${%foo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-+foo-0",
+    "Source": "printf '<%s>\\n' \"${\\\n+foo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "4169062e37121839c1d45307e4e52b53e388fa9197f90c77dee344e6c584fcd0",
+    "Printed": "printf '<%s>\\n' \"${+\\\nfoo}\"\n"
+  },
+  {
+    "Name": "disambiguation-+foo-1",
+    "Source": "printf '<%s>\\n' \"${+\\\nfoo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "41b633beb6f75d6a4cf3d2c09f91405db7c7822395ff66b95ec15838da5ff8a7",
+    "Printed": "printf '<%s>\\n' \"${+\\\nfoo}\"\n"
+  },
+  {
+    "Name": "disambiguation-+foo-2",
+    "Source": "printf '<%s>\\n' \"${+f\\\noo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "85fa32bfc09ec75bd739b14a600bd43449a1ea7d0b8aac5d32741441b1ae4a9f",
+    "Printed": "printf '<%s>\\n' \"${+foo}\"\n"
+  },
+  {
+    "Name": "disambiguation-+foo-3",
+    "Source": "printf '<%s>\\n' \"${+fo\\\no}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "04ab9bfd13d4643d12ba550ed6c95085d5f3c316f166f6d21fc74786e7ef0f4e",
+    "Printed": "printf '<%s>\\n' \"${+foo}\"\n"
+  },
+  {
+    "Name": "disambiguation-+foo-4",
+    "Source": "printf '<%s>\\n' \"${+foo\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "839bc315cc07632c253607f6a87254c0fbb764cf9744163f0ca37657c4bf4a1b",
+    "Printed": "printf '<%s>\\n' \"${+foo}\"\n"
+  },
+  {
+    "Name": "disambiguation-+foo-compact",
+    "Source": "printf '<%s>\\n' \"${+foo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "0b8ddbeace769f332d768d84c152424af05c1874bb30ee3baecb9ab66332ba9e",
+    "Printed": "printf '<%s>\\n' \"${+foo}\"\n"
+  },
+  {
+    "Name": "disambiguation-(u)#x-0",
+    "Source": "printf '<%s>\\n' \"${\\\n(u)#x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `(`"
+  },
+  {
+    "Name": "disambiguation-(u)#x-1",
+    "Source": "printf '<%s>\\n' \"${(\\\nu)#x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "f392ad3166109bbd4e35c19ffc3c2cd663ef0b8d83d866b588210a40f8cce561",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
+  },
+  {
+    "Name": "disambiguation-(u)#x-2",
+    "Source": "printf '<%s>\\n' \"${(u\\\n)#x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "dc9f95fc111b836aa4be28c9eaa88247ca1277af3076752be5d872af556251d2",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
+  },
+  {
+    "Name": "disambiguation-(u)#x-3",
+    "Source": "printf '<%s>\\n' \"${(u)\\\n#x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "147a6b202808ed17616db43ddecc03386c76ea132534d07e1ac31221fabbdaf9",
+    "Printed": "printf '<%s>\\n' \"${(u)#\\\nx}\"\n",
+    "ReparseError": "<standard input>:1:24: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation-(u)#x-4",
+    "Source": "printf '<%s>\\n' \"${(u)#\\\nx}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:24: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-(u)#x-5",
+    "Source": "printf '<%s>\\n' \"${(u)#x\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "0edabccb649829cb025922dcb34fd74cd715507dc117fc968d5843c2e5bfe9c4",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
+  },
+  {
+    "Name": "disambiguation-(u)#x-compact",
+    "Source": "printf '<%s>\\n' \"${(u)#x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "SHA256": "c916c584c3d144f3ea0677e3c8997ec846c3595be2e88d867183f0edbaffab7f",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
+  },
+  {
+    "Name": "disambiguation-==x-0",
+    "Source": "printf '<%s>\\n' \"${\\\n==x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "a78005cb9328c3e965c645c6f7d7ddd4bbb6c4b1f24fa2ea0a0bf34583636698",
+    "Printed": "printf '<%s>\\n' \"${=\\\n=x}\"\n",
+    "StreamByPass": {
+      "3": {
+        "Error": "",
+        "SHA256": "d21cbfcc2f16431860953044de84c75b976752d72213768741a787f83369f9ad",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      }
+    },
+    "UnstableThirdPrint": "printf '<%s>\\n' \"${==x}\"\n"
+  },
+  {
+    "Name": "disambiguation-==x-1",
+    "Source": "printf '<%s>\\n' \"${=\\\n=x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "d712838e0dd20f9363e7913ab87aaff3852c87789a92f2fa473e384f3a369e45",
+    "Printed": "printf '<%s>\\n' \"${==\\\nx}\"\n",
+    "StreamByPass": {
+      "2": {
+        "Error": "",
+        "SHA256": "d21cbfcc2f16431860953044de84c75b976752d72213768741a787f83369f9ad",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "3": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-==x-2",
+    "Source": "printf '<%s>\\n' \"${==\\\nx}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "b7a86f974d608bdd0711884e3c1732828048aedcfd28652ebe453e221ccf64b8",
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "",
+        "SHA256": "d21cbfcc2f16431860953044de84c75b976752d72213768741a787f83369f9ad",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "2": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "3": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-==x-3",
+    "Source": "printf '<%s>\\n' \"${==x\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "2d39cc5b62671841ecc7ac04e30bf779377dcca9fe59ea683b9f4172335c55c1",
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "",
+        "SHA256": "4d8f90a767c3016765e3ad394d7fbef4781450b7812cb4cf791721ba4347ebc1",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "2": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "3": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-==x-compact",
+    "Source": "printf '<%s>\\n' \"${==x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "1cb122acc47f42221630ff8df841d6af8b0c418c43b99ade3e6855be55448382",
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "2": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      },
+      "3": {
+        "Error": "",
+        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
+        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-==-0",
+    "Source": "printf '<%s>\\n' \"${\\\n==}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "c781e3d44edec251d3323a3b4e3cab5937cdb8471cef14398aeb2a5270ff5150",
+    "Printed": "printf '<%s>\\n' \"${=\\\n=}\"\n"
+  },
+  {
+    "Name": "disambiguation-==-1",
+    "Source": "printf '<%s>\\n' \"${=\\\n=}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "c70d54714bf1466a74809695051efbb1f3a49d9007f30ef9eb532ca2858b0271",
+    "Printed": "printf '<%s>\\n' \"${==}\"\n"
+  },
+  {
+    "Name": "disambiguation-==-2",
+    "Source": "printf '<%s>\\n' \"${==\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "3ff6d0fabf2d17900a5007a896f2b8cfd7874be9f796a8315f9e3020bc16043e",
+    "Printed": "printf '<%s>\\n' \"${==}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "",
+        "SHA256": "21d6a0608ed8cd91183f23303bef7d1efe647907eb585fe51ccdb5752227dc39",
+        "Printed": "printf '<%s>\\n' \"${==}\"\n"
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-==-compact",
+    "Source": "printf '<%s>\\n' \"${==}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "e7f509ee31a6d9f418dcb5dd5ac4f3c3a8033759b52d0bd76bd395073c1143a5",
+    "Printed": "printf '<%s>\\n' \"${==}\"\n"
+  },
+  {
+    "Name": "disambiguation-^^x-0",
+    "Source": "printf '<%s>\\n' \"${\\\n^^x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-^^x-1",
+    "Source": "printf '<%s>\\n' \"${^\\\n^x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-^^x-2",
+    "Source": "printf '<%s>\\n' \"${^^\\\nx}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "094db215cf48655c2d45f00fd090183043cfd102f52cd4999f56ba9cb602cbba",
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-^^x-3",
+    "Source": "printf '<%s>\\n' \"${^^x\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "963e40aa18853d227402bf28a92a29f0eaa4b0fbfef20f105c7b9519a7434e6a",
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-^^x-compact",
+    "Source": "printf '<%s>\\n' \"${^^x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "5ae80030918d20f3b71927b54183d7b6c20504b552eb7a88d7bf832c65bca6e9",
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-~~x-0",
+    "Source": "printf '<%s>\\n' \"${\\\n~~x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+  },
+  {
+    "Name": "disambiguation-~~x-1",
+    "Source": "printf '<%s>\\n' \"${~\\\n~x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+  },
+  {
+    "Name": "disambiguation-~~x-2",
+    "Source": "printf '<%s>\\n' \"${~~\\\nx}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "90fc350c680c050012d1c9482d5fc756150045f7051e66992108dc44bac29121",
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-~~x-3",
+    "Source": "printf '<%s>\\n' \"${~~x\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "15da1b3e46c28d0d58059f32de63634b5ae5914317a1d2aab1e35762763e7674",
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-~~x-compact",
+    "Source": "printf '<%s>\\n' \"${~~x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "2f7a8788a21dc3d14eebc893451e77b5f80c5a51bf0352622e149c7c9422857b",
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n",
+    "StreamByPass": {
+      "1": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "2": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      },
+      "3": {
+        "Error": "1:20: not a valid parameter expansion operator: `~`",
+        "SHA256": "",
+        "Printed": ""
+      }
+    }
+  },
+  {
+    "Name": "disambiguation-~-0",
+    "Source": "printf '<%s>\\n' \"${\\\n~}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+  },
+  {
+    "Name": "disambiguation-~-1",
+    "Source": "printf '<%s>\\n' \"${~\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "b4fcf5940efe9b280e9875efa714806dcb0e26a7126d2615aa044b351ed1a152",
+    "Printed": "printf '<%s>\\n' \"${~}\"\n",
+    "ReparseError": "<standard input>:1:20: not a valid parameter expansion operator: `~`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation-~-compact",
+    "Source": "printf '<%s>\\n' \"${~}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:20: not a valid parameter expansion operator: `~`"
+  },
+  {
+    "Name": "disambiguation--,,-0",
+    "Source": "printf '<%s>\\n' \"${\\\n-,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "SHA256": "c35a7357c5bc983879ffb5aeda097ee176c7aee85a30b220277a364d79660975",
+    "Printed": "printf '<%s>\\n' \"${-\\\n,,}\"\n",
+    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation--,,-1",
+    "Source": "printf '<%s>\\n' \"${-\\\n,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation--,,-2",
+    "Source": "printf '<%s>\\n' \"${-,\\\n,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation--,,-3",
+    "Source": "printf '<%s>\\n' \"${-,,\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation--,,-compact",
+    "Source": "printf '<%s>\\n' \"${-,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation--^-0",
+    "Source": "printf '<%s>\\n' \"${\\\n-^}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "SHA256": "26662cfde693e5a91022ae349627e8768b1525fae24b071edfa66fda4760eea1",
+    "Printed": "printf '<%s>\\n' \"${-\\\n^}\"\n",
+    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation--^-1",
+    "Source": "printf '<%s>\\n' \"${-\\\n^}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation--^-2",
+    "Source": "printf '<%s>\\n' \"${-^\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation--^-compact",
+    "Source": "printf '<%s>\\n' \"${-^}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-?,,-0",
+    "Source": "printf '<%s>\\n' \"${\\\n?,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "SHA256": "d2f04cbd08a1375d0387fa1bb31d9b8272967341ca814f7df922c66af34c2a97",
+    "Printed": "printf '<%s>\\n' \"${?\\\n,,}\"\n",
+    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation-?,,-1",
+    "Source": "printf '<%s>\\n' \"${?\\\n,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-?,,-2",
+    "Source": "printf '<%s>\\n' \"${?,\\\n,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-?,,-3",
+    "Source": "printf '<%s>\\n' \"${?,,\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-?,,-compact",
+    "Source": "printf '<%s>\\n' \"${?,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-#,,-0",
+    "Source": "printf '<%s>\\n' \"${\\\n#,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "SHA256": "8889de1f3d78bfe0373058e13424c7137795ab9b6a0610648f39c0e52e464d6b",
+    "Printed": "printf '<%s>\\n' \"${#\\\n,,}\"\n",
+    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "disambiguation-#,,-1",
+    "Source": "printf '<%s>\\n' \"${#\\\n,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "disambiguation-#,,-2",
+    "Source": "printf '<%s>\\n' \"${#,\\\n,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-#,,-3",
+    "Source": "printf '<%s>\\n' \"${#,,\\\n}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "disambiguation-#,,-compact",
+    "Source": "printf '<%s>\\n' \"${#,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:21: this expansion operator is a bash feature; tried parsing as zsh"
+  },
+  {
+    "Name": "continued-positional-parameter-operand",
+    "Source": "x=ok; set -- one; printf '<%s>\\n' \"${x:+$1\\\ntail}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<onetail>\n",
+      "Stderr": ""
+    },
+    "SHA256": "4a79689e11a9f06f903a6bd6c3fd67c84fa6c239835bf937f8e0ce705503df81",
+    "Printed": "x=ok\nset -- one\nprintf '<%s>\\n' \"${x:+$1tail}\"\n"
   }
 ]

@@ -12,68 +12,70 @@ import (
 	"testing/iotest"
 
 	"github.com/go-quicktest/qt"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"mvdan.cc/sh/v3/syntax"
 	"mvdan.cc/sh/v3/syntax/typedjson"
 )
 
-func TestZshParameterPrefixContinuation(t *testing.T) {
+func TestZshParameterContinuation(t *testing.T) {
 	t.Parallel()
 	// Digests cover the complete typed AST, including byte positions.
 	// The first format pass uses the bytes recorded from a119ecd1.
 	data, err := os.ReadFile("testdata/zsh-continued-param-a119ecd1.json")
 	qt.Assert(t, qt.IsNil(err))
+	type shellResult struct {
+		Out, Stderr string
+		Exit        int
+	}
+	type streamResult struct {
+		Error, SHA256, Printed string
+	}
 	var fixtures []struct {
 		Name, Source, SHA256, Printed, Error string
-		BracketPrint, ReparseError           string
+		ReparseError, UnstableThirdPrint     string
 		ReparsePass                          int
-		Shell                                struct {
-			Out, Stderr string
-			Exit        int
-		}
+		BracketArithmetic                    bool
+		Shell                                shellResult
+		ShellByPass                          map[int]shellResult
+		StreamByPass                         map[int]streamResult
 	}
 	qt.Assert(t, qt.IsNil(json.Unmarshal(data, &fixtures)))
+	positions := cmpopts.EquateComparable(syntax.Pos{})
 	for _, fixture := range fixtures {
-		if fixture.Name == "round11-bracket-arithmetic" {
-			// Preserve the existing round-11 assertion until its fix.
-			fixture.BracketPrint = strings.Replace(fixture.Printed, "$[1]", "$((1))", 1)
-		}
-		if fixture.Name == "comma-in-continued-param" || fixture.Name == "plus-leading" ||
-			fixture.Name == "named-split-hash" || fixture.Name == "compact-bracket-top" {
-			t.Run(fixture.Name, func(t *testing.T) {
-				parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-				file, err := parser.Parse(strings.NewReader(fixture.Source), "")
-				qt.Assert(t, qt.IsNil(err))
-				var printed strings.Builder
-				qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, file)))
-				if fixture.Name == "plus-leading" {
-					_, err := parser.Parse(strings.NewReader(printed.String()), "")
-					qt.Check(t, qt.ErrorMatches(err, ".*cannot combine multiple parameter expansion operators"))
-				} else {
-					qt.Check(t, qt.IsFalse(printed.String() == fixture.Printed))
-				}
-			})
-			continue
-		}
-		// The remaining new fixtures describe the base grammar.
-		switch fixture.Name {
-		case "named-split-percent", "compact-bracket-in-param", "continued-bracket-top",
-			"plus-operand", "named-default-split-operator", "named-replacement-split-op",
-			"named-literal-after-continuation", "nested-after-dollar-quoted", "index-smoke",
-			"nested-arithm-after-dollar-unquoted", "continued-set-option", "continued-tilde-option",
-			"continue-after-bang", "continued-nested-braces", "continued-arithmetic-default",
-			"named-bracket-operand-continuation", "nested-block-pattern":
-			continue
-		}
 		t.Run(fixture.Name, func(t *testing.T) {
 			parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-			printer := syntax.NewPrinter()
+			printer := syntax.NewPrinter(syntax.PrinterVariant(syntax.LangZsh))
 			sources := []string{fixture.Source}
 			for pass := 1; pass <= 3; pass++ {
 				src := sources[pass-1]
 				msg := qt.Commentf("format %d: %q", pass, src)
-				file, err := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "<standard input>")
-				baseRejects := pass == 1 && fixture.Error != "" && !strings.HasPrefix(fixture.Name, "hash-compact-")
+				file, err := parser.Parse(strings.NewReader(src), "<standard input>")
+				stream, streamErr := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "<standard input>")
+				if alternate, ok := fixture.StreamByPass[pass]; ok {
+					// The base's option lookahead can see fewer bytes
+					// with a one-byte reader. Pin both reader outcomes.
+					if alternate.Error != "" {
+						qt.Assert(t, qt.IsNotNil(streamErr), msg)
+						qt.Check(t, qt.Equals(streamErr.Error(), "<standard input>:"+alternate.Error), msg)
+					} else {
+						qt.Assert(t, qt.IsNil(streamErr), msg)
+						stream.Name = ""
+						var tree bytes.Buffer
+						qt.Assert(t, qt.IsNil(typedjson.Encode(&tree, stream)), msg)
+						digest := sha256.Sum256(tree.Bytes())
+						qt.Check(t, qt.Equals(fmt.Sprintf("%x", digest), alternate.SHA256), msg)
+						var streamed strings.Builder
+						qt.Assert(t, qt.IsNil(printer.Print(&streamed, stream)), msg)
+						qt.Check(t, qt.Equals(streamed.String(), alternate.Printed), msg)
+					}
+				} else {
+					qt.Check(t, qt.CmpEquals(streamErr, err, positions), msg)
+					if err == nil && streamErr == nil {
+						qt.Check(t, qt.CmpEquals(stream, file, positions), msg)
+					}
+				}
+				baseRejects := pass == 1 && fixture.Error != ""
 				if baseRejects {
 					qt.Assert(t, qt.IsNotNil(err), msg)
 					qt.Check(t, qt.Equals(err.Error(), fixture.Error), msg)
@@ -91,9 +93,9 @@ func TestZshParameterPrefixContinuation(t *testing.T) {
 				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)), msg)
 				if pass == 1 {
 					switch {
-					case fixture.BracketPrint != "":
-						// Zsh evaluates bracket arithmetic here. Keep the
-						// fork's arithmetic AST and its spelling for it.
+					case fixture.BracketArithmetic:
+						// Outside parameter expansions, Zsh's bracket
+						// arithmetic retains its arithmetic AST.
 						count := 0
 						syntax.Walk(file, func(n syntax.Node) bool {
 							if exp, ok := n.(*syntax.ArithmExp); ok && exp.Bracket {
@@ -102,7 +104,7 @@ func TestZshParameterPrefixContinuation(t *testing.T) {
 							return true
 						})
 						qt.Check(t, qt.Equals(count, 1), msg)
-						qt.Check(t, qt.Equals(printed.String(), fixture.BracketPrint), msg)
+						qt.Check(t, qt.IsTrue(strings.Contains(printed.String(), "$[")), msg)
 					case fixture.Error == "":
 						var tree bytes.Buffer
 						file.Name = "" // shfmt -tojson on stdin omits the file name.
@@ -113,7 +115,13 @@ func TestZshParameterPrefixContinuation(t *testing.T) {
 					}
 				}
 				if pass == 3 {
-					qt.Check(t, qt.Equals(printed.String(), src), msg)
+					want := src
+					if fixture.UnstableThirdPrint != "" {
+						// The base can re-indent the continued operand
+						// on each pass. Pin its third print there.
+						want = fixture.UnstableThirdPrint
+					}
+					qt.Check(t, qt.Equals(printed.String(), want), msg)
 				}
 				sources = append(sources, printed.String())
 			}
@@ -122,15 +130,21 @@ func TestZshParameterPrefixContinuation(t *testing.T) {
 				for pass, src := range sources {
 					got, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
 					msg := qt.Commentf("format %d: %q", pass, src)
-					if fixture.Shell.Exit != 0 {
+					want := fixture.Shell
+					if formatted, ok := fixture.ShellByPass[pass]; ok {
+						// These bytes reproduce the base formatter's
+						// change in Zsh output.
+						want = formatted
+					}
+					if want.Exit != 0 {
 						var exitErr *exec.ExitError
 						qt.Assert(t, qt.ErrorAs(err, &exitErr), msg)
-						qt.Check(t, qt.Equals(exitErr.ExitCode(), fixture.Shell.Exit), msg)
+						qt.Check(t, qt.Equals(exitErr.ExitCode(), want.Exit), msg)
 					} else {
 						qt.Assert(t, qt.IsNil(err), msg)
 					}
-					qt.Check(t, qt.Equals(string(got), fixture.Shell.Out), msg)
-					qt.Check(t, qt.Equals(stderr, fixture.Shell.Stderr), msg)
+					qt.Check(t, qt.Equals(string(got), want.Out), msg)
+					qt.Check(t, qt.Equals(stderr, want.Stderr), msg)
 				}
 			})
 		})

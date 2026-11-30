@@ -20,6 +20,12 @@ import (
 // call it directly, for example KeepPadding(true)(printer).
 type PrinterOption func(*Printer)
 
+// PrinterVariant selects the shell variant used to format a syntax tree.
+// Use the same variant as the parser. The default is [LangBash].
+func PrinterVariant(lang LangVariant) PrinterOption {
+	return func(p *Printer) { p.lang = lang }
+}
+
 // Indent sets the number of spaces used for indentation. If set to 0,
 // tabs will be used instead.
 func Indent(spaces uint) PrinterOption {
@@ -232,6 +238,7 @@ type Printer struct {
 	tabWriter *tabwriter.Writer
 	cols      colCounter // used for [KeepPadding]
 
+	lang           LangVariant
 	indentSpaces   uint
 	binNextLine    bool
 	swtCaseIndent  bool
@@ -268,6 +275,7 @@ type Printer struct {
 	levelIncs []bool
 
 	nestedBinary bool
+	zshParam     bool
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs []*Redirect
@@ -288,6 +296,7 @@ func (p *Printer) reset() {
 	p.lastLevel, p.level = 0, 0
 	p.levelIncs = p.levelIncs[:0]
 	p.nestedBinary = false
+	p.zshParam = false
 	p.pendingHdocs = p.pendingHdocs[:0]
 }
 
@@ -503,7 +512,8 @@ func (p *Printer) flushHeredocs() {
 					joinLines:   delim != "" && !strings.Contains(delim, "\\"),
 				}
 				p.tabsPrinter = &Printer{
-					w: &extra,
+					lang: p.lang,
+					w:    &extra,
 
 					// The options need to persist.
 					indentSpaces:   p.indentSpaces,
@@ -685,7 +695,7 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		if i+1 < len(wps) {
 			next = wps[i+1]
 		}
-		if i > 0 && literalDollarContinuation(wps[i-1], wp) {
+		if i > 0 && !p.zshParam && literalDollarContinuation(wps[i-1], wp) {
 			// In Zsh double quotes, the continuation separates the dollar
 			// from an expansion opener. Preserve it even in single-line mode.
 			p.w.WriteString("\\\n")
@@ -759,6 +769,12 @@ func (p *Printer) wordPart(wp, next WordPart) {
 		}
 		p.paramExp(wp)
 	case *ArithmExp:
+		if wp.Bracket && p.lang == LangZsh {
+			p.w.WriteString("$[")
+			p.arithmExpr(wp.X, false, false)
+			p.w.WriteByte(']')
+			return
+		}
 		p.w.WriteString("$((")
 		if wp.Unsigned {
 			p.w.WriteString("# ")
@@ -816,6 +832,8 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		p.wroteIndex(pe.Index)
 		return
 	}
+	oldZshParam := p.zshParam
+	p.zshParam = oldZshParam || !pe.Short && p.lang == LangZsh
 	p.w.WriteByte('$')
 	if !pe.Short {
 		p.w.WriteByte('{')
@@ -865,15 +883,6 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		p.minify = saved
 	}
 	p.wroteIndex(pe.Index)
-	// Zsh flags and caret options retain the base's operand layout.
-	// For a name after an opening continuation, the name's position
-	// points at the first line's LF.
-	baseLayout := pe.Flags != nil || pe.RcExpand != 0 ||
-		pe.Param == nil && pe.NestedParam == nil ||
-		pe.Param != nil && pe.Param.Pos().Offset() == pe.Dollar.Offset()+3 &&
-			pe.Param.Pos().Line() == pe.Dollar.Line() &&
-			pe.Param.Pos().Col() == pe.Dollar.Col()+2 &&
-			pe.Param.End().Line() > pe.Param.Pos().Line()
 	switch {
 	case len(pe.Modifiers) > 0:
 		for _, lit := range pe.Modifiers {
@@ -882,13 +891,13 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		}
 	case pe.Slice != nil:
 		p.w.WriteByte(':')
-		if !baseLayout && pe.Slice.Offset != nil {
+		if !p.zshParam && pe.Slice.Offset != nil {
 			p.advanceLine(pe.Slice.Offset.Pos().Line())
 		}
 		p.arithmExpr(pe.Slice.Offset, true, true)
 		if pe.Slice.Length != nil {
 			p.w.WriteByte(':')
-			if !baseLayout {
+			if !p.zshParam {
 				p.advanceLine(pe.Slice.Length.Pos().Line())
 			}
 			p.arithmExpr(pe.Slice.Length, true, false)
@@ -898,24 +907,25 @@ func (p *Printer) paramExp(pe *ParamExp) {
 			p.w.WriteByte('/')
 		}
 		p.w.WriteByte('/')
-		p.paramWord(pe.Repl.Orig, baseLayout)
+		p.paramWord(pe.Repl.Orig)
 		p.w.WriteByte('/')
-		p.paramWord(pe.Repl.With, baseLayout)
+		p.paramWord(pe.Repl.With)
 	case pe.Names != 0:
 		p.writeLit(pe.Names.String())
 	case pe.Exp != nil:
 		p.w.WriteString(pe.Exp.Op.String())
-		p.paramWord(pe.Exp.Word, baseLayout)
+		p.paramWord(pe.Exp.Word)
 	}
 	if !pe.Short {
 		p.w.WriteByte('}')
 	}
+	p.zshParam = oldZshParam
 }
 
-func (p *Printer) paramWord(w *Word, baseLayout bool) {
+func (p *Printer) paramWord(w *Word) {
 	if w != nil {
 		// Indentation before the first part would become operand text.
-		if !baseLayout {
+		if !p.zshParam {
 			p.advanceLine(w.Pos().Line())
 		}
 		p.word(w)

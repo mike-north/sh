@@ -553,6 +553,7 @@ func formatBytes(src []byte, path string, fileLang syntax.LangVariant) error {
 		// and allow using --to-json=pretty or --to-json=indent.
 		return typedjson.EncodeOptions{Indent: "\t"}.Encode(os.Stdout, node)
 	}
+	syntax.PrinterVariant(fileLang)(printer)
 	writeBuf.Reset()
 	printer.Print(&writeBuf, node)
 	res := writeBuf.Bytes()
