@@ -1,6 +1,7 @@
 // Comment advancement must preserve upstream trees, positions, and errors while
 // consuming bounded call-stack space for a flat run of comments. The recorded
-// compatibility hashes come from pristine v3.14.1, not this maintained parser.
+// compatibility snapshots use pristine v3.14.1 trees with closing positions
+// added for the heredoc backport.
 package syntax_test
 
 import (

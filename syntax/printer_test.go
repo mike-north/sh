@@ -19,6 +19,144 @@ import (
 	"github.com/go-quicktest/qt"
 )
 
+func TestPrintLiteralVerticalTabAndFormFeed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"single quotes", "printf '%s' 'a\vb\fc'\n"},
+		{"double quotes", "printf '%s' \"a\vb\fc\"\n"},
+		{"quoted heredoc", "cat <<'EOF'\na\vb\fc\nEOF\n"},
+		{"tab-stripping heredoc", "cat <<-'EOF'\n\ta\vb\fc\nEOF\n"},
+		{"quoted delimiter", "cat <<'E\vF\f'\nbody\nE\vF\f\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, err := NewParser().Parse(strings.NewReader(tc.src), "")
+			qt.Assert(t, qt.IsNil(err))
+			var out strings.Builder
+			qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
+			qt.Check(t, qt.Equals(out.String(), tc.src))
+		})
+	}
+}
+
+func TestPrintHeredocDialect(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		lang         LangVariant
+		word, closer string
+	}{
+		{LangPOSIX, `$'X'`, "$X"},
+		{LangMirBSDKorn, `$'X'`, "X"},
+		{LangZsh, `x<1-2>`, "x<1-2>"},
+		{LangZsh, `x<1-2>$"Y"`, "x<1-2>$Y"},
+		{LangBash, `x\<$"Y"`, "x<Y"},
+	} {
+		t.Run(tc.lang.String()+"/"+tc.word, func(t *testing.T) {
+			t.Parallel()
+			src := "cat <<" + tc.word + "\nbody\n" + tc.closer + "\nprintf 'after\\n'\n"
+			parser := NewParser(Variant(tc.lang))
+			f, err := parser.Parse(strings.NewReader(src), "")
+			qt.Assert(t, qt.IsNil(err))
+			for _, lang := range []LangVariant{LangAuto, tc.lang} {
+				printer := NewPrinter(printerVariant(lang))
+				var out strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&out, f)), qt.Commentf("printer variant %s", lang))
+				qt.Check(t, qt.Equals(out.String(), src), qt.Commentf("printer variant %s", lang))
+				_, err := parser.Parse(strings.NewReader(out.String()), "")
+				qt.Check(t, qt.IsNil(err))
+			}
+		})
+	}
+}
+
+func TestPrintHeredocEOFByDialect(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, src, want string }{
+		{"ordinary", "cat <<'EOF'\nEOF\r\nlast", "cat <<'EOF'\nEOF\r\nlast\nEOF\n"},
+		{"tab stripping with a comment", "cat <<-'EOF' # comment\n\tEOF\r\nlast", "cat <<-'EOF' # comment\n\tEOF\r\n\tlast\nEOF\n"},
+	} {
+		for _, lang := range []LangVariant{LangBash, LangPOSIX, LangZsh} {
+			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+				t.Parallel()
+				parser := NewParser(Variant(lang), KeepComments(true))
+				printer := NewPrinter(printerVariant(lang))
+				f, err := parser.Parse(strings.NewReader(tc.src), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.IsFalse(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
+				var first, second strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+				want := tc.src
+				if lang == LangBash {
+					want = tc.want
+				}
+				qt.Check(t, qt.Equals(first.String(), want))
+				f, err = parser.Parse(strings.NewReader(first.String()), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+				qt.Check(t, qt.Equals(second.String(), first.String()))
+			})
+		}
+	}
+}
+
+func TestPrintHeredocCutShortByBackquote(t *testing.T) {
+	t.Parallel()
+	const src = "printf \"<%s>\\n\" \"`cat <<'EOF'\nEOF\r\nlast`\"\n"
+	parser := NewParser()
+	printer := NewPrinter()
+	f, err := parser.Parse(strings.NewReader(src), "")
+	qt.Assert(t, qt.IsNil(err))
+	var first, second strings.Builder
+	qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+	qt.Check(t, qt.Equals(first.String(), "printf \"<%s>\\n\" \"$(\n\tcat <<'EOF'\nEOF\r\nlast\nEOF\n)\"\n"))
+	f, err = parser.Parse(strings.NewReader(first.String()), "")
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+	qt.Check(t, qt.Equals(second.String(), first.String()))
+}
+
+func TestPrintIndentedHeredocContinuation(t *testing.T) {
+	t.Parallel()
+	const src = "EOF() { :; }\ncat <<-EOF\n\t\\\n\tEOF\nEOF\n"
+	for _, lang := range []LangVariant{LangBash, LangMirBSDKorn} {
+		t.Run(lang.String(), func(t *testing.T) {
+			t.Parallel()
+			parser := NewParser(Variant(lang))
+			printer := NewPrinter(printerVariant(lang))
+			f, err := parser.Parse(strings.NewReader(src), "")
+			qt.Assert(t, qt.IsNil(err))
+			var first, second strings.Builder
+			qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+			qt.Check(t, qt.Equals(first.String(), "EOF() { :; }\ncat <<-EOF\nEOF\n\nEOF\n"))
+			f, err = parser.Parse(strings.NewReader(first.String()), "")
+			qt.Assert(t, qt.IsNil(err))
+			qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+			qt.Check(t, qt.Equals(second.String(), first.String()))
+		})
+	}
+}
+
+func TestPrintTabOnlyHeredocCloserAtEOF(t *testing.T) {
+	t.Parallel()
+	const src = "cat <<-''\n\r\n\t"
+	parser := NewParser()
+	printer := NewPrinter()
+	f, err := parser.Parse(strings.NewReader(src), "")
+	qt.Assert(t, qt.IsNil(err))
+	closer := f.Stmts[0].Redirs[0].ClosePos
+	qt.Check(t, qt.Equals(closer, NewPos(uint(len(src)), 3, 2)))
+
+	var first, second strings.Builder
+	qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+	qt.Check(t, qt.Equals(first.String(), "cat <<-''\n\t\r\n\n"))
+	f, err = parser.Parse(strings.NewReader(first.String()), "")
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+	qt.Check(t, qt.Equals(second.String(), first.String()))
+}
+
 func TestPrintFiles(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
@@ -1673,6 +1811,7 @@ func TestZshReverseSubscriptSemantics(t *testing.T) {
 		{"parameter followed by a bracket class", "a=(fooa); b=(foo)\nprintf '<%s>\\n' ${a[(r)${b}[ab]]}\n", "<fooa>\n"},
 		{"parenthesized glob with a comma", "a=('foo,bar' x)\nprint -r -- ${a[(r)(foo,bar)]}\n", "foo,bar\n"},
 		{"backquoted heredoc in a dash heredoc", "a=('a]b')\nif true; then\ncat <<-OUTER\n${a[(r)`cat <<INNER\na\\]b\nINNER\n`]}\nOUTER\nfi\n", "a]b\n"},
+		{"backquoted heredoc with an ANSI-C delimiter", "a=('a]b')\nif true; then\ncat <<-OUTER\n${a[(r)`cat <<$'I\\x4eNER'\na\\]b\nINNER\n`]}\nOUTER\nfi\n", "a]b\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

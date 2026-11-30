@@ -4,6 +4,8 @@
 package syntax
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -105,6 +107,11 @@ const (
 // The passed language variant must be one of the constant values defined in
 // this package.
 func Variant(l LangVariant) ParserOption {
+	l = l.parserVariant()
+	return func(p *Parser) { p.lang = l }
+}
+
+func (l LangVariant) parserVariant() LangVariant {
 	switch l {
 	case langBashLegacy:
 		l = LangBash
@@ -114,7 +121,7 @@ func Variant(l LangVariant) ParserOption {
 	default:
 		panic(fmt.Sprintf("unknown shell language variant: %#b", l))
 	}
-	return func(p *Parser) { p.lang = l }
+	return l
 }
 
 func (l LangVariant) String() string {
@@ -254,6 +261,7 @@ func (p *Parser) Parse(r io.Reader, name string) (*File, error) {
 		// trigger the parsing error.
 		p.doHeredocs()
 	}
+	p.rejectDiscardedCR()
 	if _, ok := p.err.(ParseDepthError); ok {
 		return nil, p.err
 	}
@@ -289,6 +297,7 @@ func (p *Parser) StmtsSeq(r io.Reader) iter.Seq2[*Stmt, error] {
 			// trigger the parsing error.
 			p.doHeredocs()
 		}
+		p.rejectDiscardedCR()
 		if p.err != nil {
 			// Yield any final error from the parser.
 			yield(nil, p.err)
@@ -482,11 +491,13 @@ func (p *Parser) Arithmetic(r io.Reader) (ArithmExpr, error) {
 // Parser holds the internal state of the parsing mechanism of a
 // program.
 type Parser struct {
-	src io.Reader
-	bs  []byte // current chunk of read bytes
-	bsp uint   // offset within [Parser.bs] for the rune after [Parser.r]
-	r   rune   // next rune; [runeEOF] when it went past EOF, or we stopped
-	w   int    // width of [Parser.r]
+	src       io.Reader
+	bs        []byte // current chunk of read bytes
+	bsp       uint   // offset within [Parser.bs] for the rune after [Parser.r]
+	r         rune   // next rune; [runeEOF] when it went past EOF, or we stopped
+	w         int    // width of [Parser.r]
+	crlf      bool   // the current newline was read from CRLF
+	lineStart bool   // the current rune follows a logical newline
 
 	f *File
 
@@ -501,12 +512,12 @@ type Parser struct {
 
 	// position of [Parser.r], to be converted to [Parser.pos] later
 	offs, line, col int64
-	crlfOffset      int64 // byte offset of the LF in the last CRLF read
 
 	pos Pos // position of tok
 
-	quote   quoteState // current lexer state
-	eqlOffs int        // position of '=' in [Parser.val] when [Parser.tok].isLit is true
+	quote          quoteState // current lexer state
+	paramExpKeepCR bool       // words in a double-quoted parameter expansion contain literal CRLF
+	eqlOffs        int        // position of '=' in [Parser.val] when [Parser.tok].isLit is true
 
 	keepComments bool
 	lang         LangVariant
@@ -524,6 +535,8 @@ type Parser struct {
 	heredocs    []*Redirect
 
 	hdocStops [][]byte // stack of end words for open heredocs
+
+	hdocClosePos Pos // position of the last closing heredoc word
 
 	parsingDoc bool // true if using [Parser.Document]
 
@@ -558,12 +571,22 @@ type Parser struct {
 	accComs []Comment
 	curComs *[]Comment
 
+	// Count carriage returns in the input and those retained in literal
+	// nodes, comments, or matched heredoc closers.
+	readCRs, keptCRs  uint64
+	unquotedEscapedCR bool
+	unicodeHeredoc    Node
+	// A bare CR can split a heredoc word in the lexer. Track its
+	// continuation up to a shell word boundary for Unicode detection.
+	crSplitHeredoc bool
+
 	litBatch  []Lit
 	wordBatch []wordAlloc
 
-	readBuf [bufSize]byte
-	litBuf  [bufSize]byte
-	litBs   []byte
+	readBuf   [bufSize]byte
+	litBuf    [bufSize]byte
+	litBs     []byte
+	litKeepCR bool // preserve carriage returns in the current literal
 }
 
 // Incomplete reports whether the parser needs more input bytes
@@ -616,10 +639,13 @@ func (p *Parser) reset() {
 	p.eqlOffs = 0
 	p.bs, p.bsp = nil, 0
 	p.offs, p.line, p.col = 0, 1, 1
-	p.crlfOffset = -1
-	p.r, p.w = 0, 0
+	p.r, p.w, p.crlf = 0, 0, false
+	p.readCRs, p.keptCRs = 0, 0
+	p.unquotedEscapedCR, p.crSplitHeredoc = false, false
+	p.unicodeHeredoc = nil
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
+	p.paramExpKeepCR = false
 	p.zshParam = false
 	p.zshSubQuoted = false
 	p.zshSubscript = false
@@ -627,6 +653,7 @@ func (p *Parser) reset() {
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
 	p.hdocStops = nil
+	p.hdocClosePos = Pos{}
 	p.parsingDoc = false
 	p.openBquotes = 0
 	p.openBquoteDbls = 0
@@ -634,7 +661,7 @@ func (p *Parser) reset() {
 	p.accComs, p.curComs = nil, &p.accComs
 	p.litBatch = nil
 	p.wordBatch = nil
-	p.litBs = nil
+	p.litBs, p.litKeepCR = nil, false
 }
 
 // nextPos returns the position of the next rune, [Parser.r].
@@ -661,7 +688,25 @@ func (p *Parser) lit(pos Pos, val string) *Lit {
 	l.ValuePos = pos
 	l.ValueEnd = p.nextPos()
 	l.Value = val
+	p.keepCRs(val)
 	return l
+}
+
+func (p *Parser) keepCRs(s string) {
+	if p.readCRs != 0 {
+		p.keptCRs += uint64(strings.Count(s, "\r"))
+	}
+}
+
+func (p *Parser) discardedCR() bool {
+	return p.readCRs > p.keptCRs || p.unquotedEscapedCR
+}
+
+func (p *Parser) rejectDiscardedCR() {
+	if p.err == nil && p.unicodeHeredoc != nil && p.discardedCR() {
+		p.posErr(p.unicodeHeredoc.Pos(), "unsupported carriage return in input with a Unicode heredoc delimiter "+
+			"(bare outside quotes or heredoc bodies, or preceded by a backslash outside a CR-preserving literal)")
+	}
 }
 
 type wordAlloc struct {
@@ -767,39 +812,143 @@ func (p *Parser) postNested(s saveState) {
 	p.quote, p.buriedHdocs = s.quote, s.buriedHdocs
 }
 
-func (p *Parser) unquotedWordBytes(w *Word) (buf []byte, quoted bool) {
-	buf = make([]byte, 0, 4)
-	for _, wp := range w.Parts {
-		var partQuoted bool
-		buf, partQuoted = p.unquotedWordPart(buf, wp, false)
-		quoted = quoted || partQuoted
-	}
-	return buf, quoted
+var errBashHeredocQuoteMarker = errors.New("heredoc delimiter contains a Bash quoting byte")
+
+type heredocWordFlags struct {
+	nonASCIIUnicode bool
+	quoteMarker     bool // a byte Bash prefixes with a marker during quote removal
 }
 
-func (p *Parser) unquotedWordPart(buf []byte, wp WordPart, quotes bool) (_ []byte, quoted bool) {
+// parsePrintedHeredocDelimiter uses the redirect lexer to check that the
+// printed opener contains exactly the expected operator and delimiter word.
+func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, r *Redirect, autoDialect bool) ([]byte, bool, bool, error) {
+	op := r.Op
+	if !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
+		return nil, false, false, errors.New("invalid bytes in printed heredoc delimiter")
+	}
+	p.reset()
+	p.f = &File{}
+	p.src = strings.NewReader(prefix + text + "\n")
+	p.rune()
+	p.next()
+	if p.tok != token(op) {
+		return nil, false, false, errors.New("invalid printed heredoc operator")
+	}
+	p.quote, p.forbidNested = hdocWord, true
+	p.next()
+	w := p.getWord()
+	if p.err != nil {
+		return nil, false, false, p.err
+	}
+	if w == nil {
+		return nil, false, false, errors.New("printed heredoc delimiter must be a single word")
+	}
+	printed := &Redirect{Op: op, Word: w}
+	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(printed, p.lang)
+	if err == errBashHeredocQuoteMarker && autoDialect && r.ClosePos.IsValid() && r.Word.Pos().IsValid() {
+		// A parsed delimiter that matched with these bytes already present
+		// could not have used the Bash rule. Keep rejecting new markers.
+		if _, _, _, originalErr := decodeHeredocDelimiter(r, p.lang); originalErr == errBashHeredocQuoteMarker {
+			stop, quoted, nonASCIIUnicode, err = decodeHeredocDelimiter(printed, LangPOSIX)
+		}
+	}
+	if err != nil {
+		return nil, false, false, err
+	}
+	if nonASCIIUnicode && p.discardedCR() {
+		return nil, false, false, errors.New("carriage return in heredoc delimiter")
+	}
+	end := uint(len(prefix) + len(text))
+	if w.Pos().Offset() != uint(len(prefix)) || w.End().Offset() != end ||
+		p.tok != _Newl || p.nextPos().Offset() != end {
+		return nil, false, false, errors.New("printed heredoc delimiter must be a single word")
+	}
+	return stop, quoted, nonASCIIUnicode, nil
+}
+
+func decodeHeredocDelimiter(r *Redirect, lang LangVariant) (buf []byte, quoted, nonASCIIUnicode bool, err error) {
+	buf = make([]byte, 0, 4)
+	var flags heredocWordFlags
+	for _, wp := range r.Word.Parts {
+		var partQuoted bool
+		buf, partQuoted, err = unquotedWordPart(buf, wp, false, &flags)
+		quoted = quoted || partQuoted
+		if err != nil {
+			return buf, quoted, flags.nonASCIIUnicode, err
+		}
+	}
+	// Validate after joining the parts, since byte escapes in different parts
+	// can form a single UTF-8 character.
+	switch {
+	case !utf8.Valid(buf):
+		err = errors.New("heredoc delimiter contains invalid UTF-8")
+	case bytes.ContainsRune(buf, '\n'):
+		err = errors.New("heredoc delimiter contains a newline")
+	case lang.in(langBashLike) && quoted && flags.quoteMarker:
+		err = errBashHeredocQuoteMarker
+	case r.Op == DashHdoc && len(buf) > 0 && buf[0] == '\t':
+		// Bash tries an exact match before stripping tabs from the line.
+		err = errors.New("heredoc delimiter starts with a tab after <<-")
+	}
+	return buf, quoted, flags.nonASCIIUnicode, err
+}
+
+func unquotedWordPart(buf []byte, wp WordPart, quotes bool, flags *heredocWordFlags) (_ []byte, quoted bool, err error) {
 	switch wp := wp.(type) {
 	case *Lit:
+		escaped := false
 		for i := 0; i < len(wp.Value); i++ {
-			if b := wp.Value[i]; b == '\\' && !quotes {
+			// Within double quotes, only some backslashes are escapes.
+			if b := wp.Value[i]; b == '\\' && (!quotes ||
+				i+1 < len(wp.Value) && dquoteEscaped(wp.Value[i+1])) {
 				if i++; i < len(wp.Value) {
 					buf = append(buf, wp.Value[i])
 				}
 				quoted = true
+				escaped = false
 			} else {
+				// Bash marks unprotected control bytes in a quoted word,
+				// including bytes outside the quoted fragments. Inside
+				// double quotes a backslash protects these bytes even
+				// though quote removal keeps the backslash.
+				if !escaped && (b == '\x01' || b == '\x7f') {
+					flags.quoteMarker = true
+				}
+				escaped = b == '\\'
 				buf = append(buf, b)
 			}
 		}
 	case *SglQuoted:
-		buf = append(buf, []byte(wp.Value)...)
+		start := len(buf)
+		if wp.Dollar {
+			buf, err = appendANSIQuoted(buf, wp.Value, &flags.nonASCIIUnicode)
+		} else {
+			buf = append(buf, wp.Value...)
+		}
+		if err == nil {
+			flags.quoteMarker = flags.quoteMarker || bytes.ContainsAny(buf[start:], "\x01\x7f")
+		}
 		quoted = true
 	case *DblQuoted:
 		for _, wp2 := range wp.Parts {
-			buf, _ = p.unquotedWordPart(buf, wp2, true)
+			buf, _, err = unquotedWordPart(buf, wp2, true, flags)
+			if err != nil {
+				break
+			}
 		}
 		quoted = true
+	default:
+		return nil, false, errors.New("unsupported word part in heredoc delimiter")
 	}
-	return buf, quoted
+	return buf, quoted, err
+}
+
+func (p *Parser) readHeredocDelimiter(r *Redirect) ([]byte, bool, bool, error) {
+	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(r, p.lang)
+	if nonASCIIUnicode && p.unicodeHeredoc == nil {
+		p.unicodeHeredoc = r.Word
+	}
+	return stop, quoted, nonASCIIUnicode, err
 }
 
 func (p *Parser) doHeredocs() {
@@ -808,6 +957,7 @@ func (p *Parser) doHeredocs() {
 		// Nothing do do; don't even issue a read.
 		return
 	}
+	crlf := p.crlf
 	old := p.quote
 	p.heredocs = p.heredocs[:p.buriedHdocs]
 	for i, r := range hdocs {
@@ -818,19 +968,31 @@ func (p *Parser) doHeredocs() {
 		if r.Op == DashHdoc {
 			p.quote = hdocBodyTabs
 		}
-		stop, quoted := p.unquotedWordBytes(r.Word)
+		stop, quoted, nonASCIIUnicode, err := p.readHeredocDelimiter(r)
+		if err != nil {
+			p.posErr(r.Word.Pos(), "%s", err)
+			break
+		}
 		p.hdocStops = append(p.hdocStops, stop)
 		if i == 0 || p.r == '\n' {
 			p.rune()
 		}
+		var allowUnclosed bool
 		if quoted {
-			r.Hdoc = p.quotedHdocWord()
+			r.Hdoc, allowUnclosed = p.quotedHdocWord(crlf, nonASCIIUnicode)
 		} else {
 			p.next()
 			r.Hdoc = p.getWord()
 		}
-		if stop := p.hdocStops[len(p.hdocStops)-1]; stop != nil {
-			p.posErr(r.Pos(), "unclosed here-document %#q", stop)
+		if p.hdocStops[len(p.hdocStops)-1] == nil {
+			r.ClosePos = p.hdocClosePos
+			// The formatter regenerates these bytes from the delimiter.
+			p.keptCRs += uint64(bytes.Count(stop, []byte{'\r'}))
+		} else if !allowUnclosed {
+			p.rejectDiscardedCR()
+			if p.err == nil {
+				p.posErr(r.Pos(), "unclosed here-document %#q", stop)
+			}
 		}
 		p.hdocStops = p.hdocStops[:len(p.hdocStops)-1]
 	}
@@ -1351,7 +1513,7 @@ func (p *Parser) wordPart() WordPart {
 	case sglQuote, dollSglQuote:
 		sq := &SglQuoted{Left: p.pos, Dollar: p.tok == dollSglQuote}
 		r := p.r
-		for p.newLit(r); ; r = p.rune() {
+		for p.newQuotedLit(r); ; r = p.rune() {
 			switch r {
 			case '\\':
 				if sq.Dollar {
@@ -1360,12 +1522,20 @@ func (p *Parser) wordPart() WordPart {
 			case '\'':
 				sq.Right = p.nextPos()
 				sq.Value = p.endLit()
+				p.keepCRs(sq.Value)
+				if sq.Dollar && p.crSplitHeredoc && p.unicodeHeredoc == nil {
+					var nonASCIIUnicode bool
+					_, _ = appendANSIQuoted(nil, sq.Value, &nonASCIIUnicode)
+					if nonASCIIUnicode {
+						p.unicodeHeredoc = sq
+					}
+				}
 
 				p.rune()
 				p.next()
 				return sq
 			case escNewl:
-				p.litBs = append(p.litBs, '\\', '\n')
+				p.appendQuotedEscNewl()
 			case runeEOF:
 				p.tok = _EOF
 				if p.recoverError() {
@@ -1518,6 +1688,11 @@ func (p *Parser) dblQuoted() *DblQuoted {
 // as a literal.
 func (p *Parser) paramExp() *ParamExp {
 	old := p.quote
+	if old != paramExpExp && old != paramExpRepl {
+		keepCR := p.paramExpKeepCR
+		p.paramExpKeepCR = old == dblQuotes
+		defer func() { p.paramExpKeepCR = keepCR }()
+	}
 	oldZshParam := p.zshParam
 	restore := func() {
 		p.quote = old
@@ -2305,13 +2480,15 @@ func (p *Parser) doRedirect(s *Stmt) {
 	case AppClob, RdrAllClob, AppAllClob:
 		p.checkLang(p.pos, LangZsh, "%#q redirects", r.Op)
 	}
-	p.next()
 	switch r.Op {
 	case Hdoc, DashHdoc:
 		old := p.quote
 		p.quote, p.forbidNested = hdocWord, true
-		p.heredocs = append(p.heredocs, r)
+		p.next()
 		r.Word = p.followWordTok(token(r.Op), r.OpPos)
+		if r.Word != nil {
+			p.heredocs = append(p.heredocs, r)
+		}
 		p.quote, p.forbidNested = old, false
 		if p.tok == _Newl {
 			if len(p.accComs) > 0 {
@@ -2323,10 +2500,11 @@ func (p *Parser) doRedirect(s *Stmt) {
 			}
 			p.doHeredocs()
 		}
-	case WordHdoc:
-		p.checkLang(r.OpPos, langBashLike|LangMirBSDKorn|LangZsh, "herestrings")
-		fallthrough
 	default:
+		p.next()
+		if r.Op == WordHdoc {
+			p.checkLang(r.OpPos, langBashLike|LangMirBSDKorn|LangZsh, "herestrings")
+		}
 		r.Word = p.followWordTok(token(r.Op), r.OpPos)
 	}
 }

@@ -333,11 +333,12 @@ func (a *Assign) End() Pos {
 
 // Redirect represents an input/output redirection.
 type Redirect struct {
-	OpPos Pos
-	Op    RedirOperator
-	N     *Lit  // fd>, or {varname}> with [LangBash] or [LangZsh]
-	Word  *Word // >word
-	Hdoc  *Word // here-document body
+	OpPos    Pos
+	ClosePos Pos // closing word of a here-document, if present
+	Op       RedirOperator
+	N        *Lit  // fd>, or {varname}> with [LangBash] or [LangZsh]
+	Word     *Word // >word
+	Hdoc     *Word // here-document body
 }
 
 func (r *Redirect) Pos() Pos {
