@@ -301,6 +301,7 @@ type Printer struct {
 
 	nestedBinary bool
 	zshParam     bool
+	zshSubscript bool
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs    []pendingHeredoc
@@ -324,6 +325,7 @@ func (p *Printer) reset() {
 	p.levelIncs = p.levelIncs[:0]
 	p.nestedBinary = false
 	p.zshParam = false
+	p.zshSubscript = false
 	p.pendingHdocs = p.pendingHdocs[:0]
 	p.err = nil
 }
@@ -422,7 +424,7 @@ func (p *Printer) semiOrNewl(s string, pos Pos) {
 func (p *Printer) writeLit(s string) {
 	// Nested <<- writers protect data after stripping indentation; other
 	// writers must hide literal layout-control bytes from text/tabwriter.
-	_, nested := p.w.(*extraIndenter)
+	nested := hasHeredocIndent(p.w)
 	_, capture := p.w.(*heredocWordWriter)
 	// Preserve the upstream whole-literal escaping for horizontal tabs. For
 	// VT/FF alone, protect just those data bytes so physical newlines remain
@@ -511,7 +513,7 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	p.w.Flush()
 	p.w = w
 	text := opening.String()
-	if _, nested := w.(*extraIndenter); nested && strings.ContainsRune(text, '\n') {
+	if hasHeredocIndent(w) && strings.ContainsRune(text, '\n') {
 		return errors.New("cannot reindent a multiline heredoc delimiter inside a tab-stripping heredoc")
 	}
 
@@ -655,7 +657,8 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 					keepBareContinuation: p.lang == LangPOSIX || p.lang == LangAuto,
 				}
 				p.tabsPrinter = &Printer{
-					w: &extra,
+					w:            &extra,
+					zshSubscript: p.zshSubscript,
 
 					// The options need to persist.
 					indentSpaces:   p.indentSpaces,
@@ -677,20 +680,15 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 			p.indent()
 			p.writeLit(doc.stop)
 		} else {
-			w := p.w
-			if e, ok := p.w.(*extraIndenter); ok {
-				// We are a nested printer inside a '<<-' heredoc
-				// body, and this heredoc has no dashes: its body and
-				// delimiter must not gain any indentation, so print
-				// them directly to the writer behind the indenters,
-				// just like a top-level heredoc without dashes.
-				p.w = e.sink()
-			}
+			// A plain heredoc nested in <<- keeps its own indentation.
+			restoreIndent := withoutHeredocIndent(&p.w)
 			if r.Hdoc != nil {
 				p.hdocBody(r, doc.quoted)
 			}
 			p.writeLit(doc.stop)
-			p.w = w
+			if restoreIndent != nil {
+				restoreIndent()
+			}
 		}
 		if r.Hdoc != nil {
 			p.advanceLine(r.Hdoc.End().Line())
@@ -871,9 +869,9 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		if i+1 < len(wps) {
 			next = wps[i+1]
 		}
-		if i > 0 && !p.zshParam && literalDollarContinuation(wps[i-1], wp) {
-			// In Zsh double quotes, the continuation separates the dollar
-			// from an expansion opener. Preserve it even in single-line mode.
+		if i > 0 && (!p.zshParam || p.zshSubscript) && literalDollarContinuation(wps[i-1], wp) {
+			// In Zsh double quotes and subscript patterns, the continuation
+			// separates the dollar from an expansion opener.
 			p.w.WriteString("\\\n")
 			p.advanceLine(wp.Pos().Line())
 		}
@@ -886,6 +884,12 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		for quoted && !p.singleLine && wp.Pos().Line() > p.line {
 			p.w.WriteString("\\\n")
 			p.line++
+		}
+		if p.zshSubscript && i > 0 {
+			if _, ok := wp.(*ProcSubst); ok {
+				// A space would become part of the pattern word.
+				p.wantSpace = spaceNotRequired
+			}
 		}
 		p.wordPart(wp, next)
 		p.advanceLine(wp.End().Line())
@@ -936,6 +940,7 @@ func (p *Printer) wordPart(wp, next WordPart) {
 			switch {
 			case len(name) > 1 && !ValidName(name): // ${10}
 			case ValidName(name + litCont): // ${var}cont
+			case p.zshSubscript && litCont == "[": // ${var}[ab], not $var[ab]
 			default:
 				x2 := *wp
 				x2.Short = true
@@ -1121,6 +1126,8 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
 		p.wantSpace = spaceNotRequired
 		p.semiRsrv("}", cs.Right)
+	case cs.Backquotes && p.zshSubscript:
+		p.backquotedSubst(cs)
 	// Special case: `# inline comment`
 	case cs.Backquotes && len(cs.Stmts) == 0 &&
 		len(cs.Last) == 1 && cs.Right.Line() == p.line:
@@ -1148,6 +1155,25 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
 		p.closingParen(cs.Stmts, cs.Last, cs.Left, cs.Right)
 	}
+}
+
+func (p *Printer) backquotedSubst(cs *CmdSubst) {
+	p.w.WriteByte('`')
+	w := backquoteWriter{bufWriter: p.w}
+	p.w = &w
+	p.wantSpace = spaceNotRequired
+	p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
+	p.wantSpace = spaceNotRequired
+	p.spacePad(cs.Right)
+	if len(p.pendingHdocs) > 0 || !p.minify {
+		p.newlines(cs.Right)
+	}
+	p.w = w.bufWriter
+	if w.backslash {
+		p.w.WriteString(`\\`)
+	}
+	p.w.WriteByte('`')
+	p.wantSpace = spaceRequired
 }
 
 func (p *Printer) loop(loop Loop) {
@@ -1240,7 +1266,11 @@ func (p *Printer) arithmExprRecurse(expr ArithmExpr, compact, spacePlusMinus boo
 		p.w.WriteString(expr.Flags.Value)
 		p.w.WriteByte(')')
 		if expr.X != nil {
+			p.wantSpace = spaceNotRequired
+			old := p.zshSubscript
+			p.zshSubscript = true
 			p.arithmExprRecurse(expr.X, compact, false)
+			p.zshSubscript = old
 		}
 	}
 }
@@ -1880,6 +1910,52 @@ const (
 	spaceWritten                    // we have just written a space or newline
 )
 
+// backquoteWriter quotes a printed command body for one enclosing pair of
+// backquotes. The lexer removes this layer before it parses the body.
+type backquoteWriter struct {
+	bufWriter
+	backslash bool
+}
+
+func (w *backquoteWriter) WriteByte(b byte) error {
+	if w.backslash {
+		w.backslash = false
+		// Quote a backslash when the backquote lexer could consume it.
+		// In particular, leave \] and \, intact for Zsh subscript scanning.
+		if bquoteEscaped(b) || b == '\n' || b == '"' {
+			if err := w.bufWriter.WriteByte('\\'); err != nil {
+				return err
+			}
+		}
+		if err := w.bufWriter.WriteByte('\\'); err != nil {
+			return err
+		}
+	}
+	switch b {
+	case '\\':
+		w.backslash = true
+		return nil
+	case '`':
+		if err := w.bufWriter.WriteByte('\\'); err != nil {
+			return err
+		}
+	}
+	return w.bufWriter.WriteByte(b)
+}
+
+func (w *backquoteWriter) WriteString(s string) (int, error) {
+	for i := range len(s) {
+		if err := w.WriteByte(s[i]); err != nil {
+			return i, err
+		}
+	}
+	return len(s), nil
+}
+
+func (w *backquoteWriter) Write(b []byte) (int, error) {
+	return w.WriteString(string(b))
+}
+
 // extraIndenter gives logical lines in a '<<-' heredoc body at least baseIndent
 // leading tabs, preserving relative indentation beyond the first line. Physical
 // lines following a continuation retain their exact bytes: Bash treats their
@@ -1983,15 +2059,37 @@ func (e *extraIndenter) writeEscapingControls(line []byte) {
 	}
 }
 
-// sink returns the writer that this indenter, and any enclosing indenters
-// from outer '<<-' heredocs, ultimately write to. Note that all of them
-// only ever write entire lines to it, so as long as the current output ends
-// with a newline, writing to the sink directly cannot reorder any bytes.
-func (e *extraIndenter) sink() bufWriter {
-	if outer, ok := e.bufWriter.(*extraIndenter); ok {
-		return outer.sink()
+func hasHeredocIndent(w bufWriter) bool {
+	for {
+		switch wq := w.(type) {
+		case *extraIndenter:
+			return true
+		case *backquoteWriter:
+			w = wq.bufWriter
+		default:
+			return false
+		}
 	}
-	return e.bufWriter
+}
+
+// withoutHeredocIndent bypasses the indenters while retaining any backquote
+// escaping. Call it at a line boundary, when the indenters have no buffered
+// output. The returned function restores the writer chain, if it changed.
+func withoutHeredocIndent(w *bufWriter) func() {
+	switch wrapped := (*w).(type) {
+	case *extraIndenter:
+		*w = wrapped.bufWriter
+		restore := withoutHeredocIndent(w)
+		return func() {
+			if restore != nil {
+				restore()
+			}
+			*w = wrapped
+		}
+	case *backquoteWriter:
+		return withoutHeredocIndent(&wrapped.bufWriter)
+	}
+	return nil
 }
 
 func (e *extraIndenter) WriteString(s string) (int, error) {

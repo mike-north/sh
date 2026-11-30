@@ -561,8 +561,12 @@ type Parser struct {
 	// lastBquoteEsc is how many times the last backquote token was escaped
 	lastBquoteEsc int
 
-	rxOpenParens int
-	rxFirstPart  bool
+	rxOpenParens   int
+	rxFirstPart    bool
+	zshSubBrackets int
+	zshSubParens   int
+	zshSubQuoted   bool
+	zshSubscript   bool
 
 	accComs []Comment
 	curComs *[]Comment
@@ -643,6 +647,8 @@ func (p *Parser) reset() {
 	p.quote, p.forbidNested = noState, false
 	p.paramExpKeepCR = false
 	p.zshParam = false
+	p.zshSubQuoted = false
+	p.zshSubscript = false
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -774,6 +780,8 @@ const (
 	// paramExpArithm is a subscript like ${a[i]}, which can be a string key
 	// rather than an arithmetic expression when the array is associative.
 	paramExpArithm
+	// zshSubPattern is the pattern word after flags in a Zsh subscript.
+	zshSubPattern
 	// paramExpSlice is a slice like ${a:i:j}, which is always arithmetic.
 	paramExpSlice
 	paramExpRepl
@@ -781,7 +789,7 @@ const (
 	arrayElems
 
 	allKeepSpaces = runeByRune | paramExpRepl | dblQuotes | hdocBody |
-		hdocBodyTabs | paramExpRepl | paramExpExp
+		hdocBodyTabs | paramExpRepl | paramExpExp | zshSubPattern
 	allRegTokens = noState | unquotedWordCont | subCmd | subCmdBckquo | subCmdBraces |
 		hdocWord | switchCase | arrayElems | testExpr
 	allArithmExpr = arithmExpr | arithmExprLet | arithmExprCmd |
@@ -1479,7 +1487,8 @@ func (p *Parser) wordPart() WordPart {
 		pe := p.paramExp()
 		if pe == nil { // was not actually a parameter expansion, like: "foo$"
 			l := p.lit(p.pos, "$")
-			if p.zshDoubleQuoted() && (p.r == '(' || p.r == '[') && p.nextPos().Line() > p.pos.Line() {
+			separate := p.zshDoubleQuoted() || p.zshSubscript && p.quote == dblQuotes
+			if separate && (p.r == '(' || p.r == '[') && p.nextPos().Line() > p.pos.Line() {
 				// Keep the continuation between the literal parts so the
 				// printer can reproduce it without adding it to the value.
 				l.ValueEnd = posAddCol(p.pos, 1)
@@ -1549,9 +1558,10 @@ func (p *Parser) wordPart() WordPart {
 		}
 		p.ensureNoNested(p.pos)
 		cs := &CmdSubst{Left: p.pos, Backquotes: true}
+		doubleQuoted := p.quote == dblQuotes && !p.zshSubQuoted
 		old := p.preNested(subCmdBckquo)
 		p.openBquotes++
-		if old.quote == dblQuotes {
+		if doubleQuoted {
 			p.openBquoteDbls++
 		}
 
@@ -1568,7 +1578,7 @@ func (p *Parser) wordPart() WordPart {
 		}
 		p.postNested(old)
 		p.openBquotes--
-		if old.quote == dblQuotes {
+		if doubleQuoted {
 			p.openBquoteDbls--
 		}
 		cs.Right = p.pos
@@ -1652,10 +1662,15 @@ func (p *Parser) dblQuoted() *DblQuoted {
 	}
 	q := &alloc.quoted
 	old := p.quote
+	oldSubQuoted := p.zshSubQuoted
+	// Within a subscript's own double quotes, Zsh leaves an escaped
+	// double quote in the backquoted command for that command to parse.
+	p.zshSubQuoted = old == zshSubPattern
 	p.quote = dblQuotes
 	p.next()
 	q.Parts = p.wordParts(alloc.parts[:0])
 	p.quote = old
+	p.zshSubQuoted = oldSubQuoted
 	q.Right = p.pos
 	if !p.got(dblQuote) {
 		if p.recoverError() {
@@ -2235,17 +2250,18 @@ func (p *Parser) zshSubFlags() *FlagsArithm {
 		p.matchingErr(lparen, leftParen, rightParen)
 	}
 	zf.Flags = p.lit(p.pos, p.val)
+	oldSubscript := p.zshSubscript
+	p.zshSubscript = true
 	p.rune()
-	// Lex the argument as a raw pattern, stopping at ',' or ']',
-	// since zsh treats it as a pattern rather than an arithmetic expression.
-	argPos := p.nextPos()
-	for p.newLit(p.r); p.r != runeEOF && p.r != ',' && p.r != ']'; p.rune() {
-	}
-	if val := p.endLit(); val != "" {
-		zf.X = p.wordOne(p.lit(argPos, val))
-	}
-	p.quote = old
+	// Nested parameter expansions can have their own flagged subscripts.
+	oldBrackets, oldParens := p.zshSubBrackets, p.zshSubParens
+	p.quote, p.zshSubBrackets, p.zshSubParens = zshSubPattern, 0, 0
 	p.next()
+	if word := p.getWord(); word != nil {
+		zf.X = word
+	}
+	p.quote, p.zshSubBrackets, p.zshSubParens = old, oldBrackets, oldParens
+	p.zshSubscript = oldSubscript
 	return zf
 }
 

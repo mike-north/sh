@@ -6,6 +6,7 @@ package syntax
 import (
 	"bytes"
 	"io"
+	"math/bits"
 	"strings"
 	"unicode/utf8"
 )
@@ -53,6 +54,16 @@ func bquoteEscaped(b byte) bool {
 		return true
 	}
 	return false
+}
+
+func (p *Parser) backquoteEscapeLimit(depth int) int {
+	if !p.zshSubscript {
+		return depth
+	}
+	// Each enclosing backquote pair removes one layer of quoting. The
+	// innermost backtick needs one more backslash than twice the previous
+	// layer's count. Saturate at the largest run a reader can supply.
+	return int((uint(1) << min(depth, bits.UintSize-1)) - 1)
 }
 
 func dquoteEscaped(b byte) bool {
@@ -116,9 +127,10 @@ retry:
 				goto retry
 			}
 		case '\\':
+			quoteLimit := p.backquoteEscapeLimit(p.openBquotes)
 			// Backquotes remove an unescaped backslash-newline before
 			// parsing their contents, even inside a quoted heredoc.
-			if bquotes < p.openBquotes && p.peek() == '\n' {
+			if bquotes < quoteLimit && p.peek() == '\n' {
 				p.bsp++
 				p.line++
 				p.col = 1
@@ -134,11 +146,10 @@ retry:
 			// TODO: why is this necessary to ensure correct position info?
 			p.readEOF = false
 			if p.openBquotes > 0 && p.bsp < uint(len(p.bs)) &&
-				((bquotes < p.openBquotes && bquoteEscaped(p.bs[p.bsp])) ||
+				((bquotes < quoteLimit && bquoteEscaped(p.bs[p.bsp])) ||
 					// Backquotes within double quotes also escape double quotes.
-					(bquotes < p.openBquoteDbls && p.bs[p.bsp] == '"')) {
-				// We turn backquote command substitutions into $(),
-				// so we remove the extra backslashes needed by the backquotes.
+					(bquotes < p.backquoteEscapeLimit(p.openBquoteDbls) && p.bs[p.bsp] == '"')) {
+				// Remove the escape layer before tokenizing the command body.
 				bquotes++
 				p.col++
 				goto retry
@@ -146,6 +157,9 @@ retry:
 		}
 		if b == '`' {
 			p.lastBquoteEsc = bquotes
+			if p.zshSubscript {
+				p.lastBquoteEsc = bits.TrailingZeros(uint(bquotes) + 1)
+			}
 		}
 		if p.litBs != nil {
 			p.litBs = append(p.litBs, b)
@@ -232,13 +246,22 @@ readAgain:
 
 func (p *Parser) nextKeepSpaces() {
 	r := p.r
-	if p.quote != hdocBody && p.quote != hdocBodyTabs {
+	if p.quote != hdocBody && p.quote != hdocBodyTabs && p.quote != zshSubPattern {
 		r = p.skipEscNewl()
 	}
 	p.pos = p.nextPos()
 	switch p.quote {
 	case runeByRune:
 		p.tok = illegalTok
+	case zshSubPattern:
+		switch {
+		case p.zshSubWordPart(r):
+			p.tok = p.regToken(r)
+		case p.zshSubDelimiter(r):
+			p.tok = p.arithmToken(r)
+		default:
+			p.advanceLitZshSubPattern(r)
+		}
 	case dblQuotes:
 		switch r {
 		case '"':
@@ -448,9 +471,7 @@ skipSpace:
 			}
 		case '=':
 			if p.peek() == '(' {
-				p.rune()
-				p.rune()
-				p.tok = assgnParen
+				p.tok = p.regToken(r)
 			} else if p.quote == arrayElems {
 				p.rune()
 				p.tok = assgn
@@ -574,6 +595,10 @@ func (p *Parser) peekTwo() (byte, byte) {
 
 func (p *Parser) regToken(r rune) token {
 	switch r {
+	case '=': // followed by '(' for array assignments or Zsh process substitutions
+		p.rune()
+		p.rune()
+		return assgnParen
 	case '\'':
 		p.rune()
 		return sglQuote
@@ -1153,6 +1178,58 @@ func (p *Parser) endLit() (s string) {
 	}
 	p.litBs = nil
 	return s
+}
+
+// zshSubWordPart reports whether r starts a quoted or expanded word part
+// within a flagged subscript pattern.
+func (p *Parser) zshSubWordPart(r rune) bool {
+	switch r {
+	case '`', '"', '$', '\'':
+		return true
+	case '<', '>', '=':
+		return p.peek() == '('
+	}
+	return false
+}
+
+// zshSubDelimiter reports whether r closes a flagged subscript argument.
+func (p *Parser) zshSubDelimiter(r rune) bool {
+	return p.zshSubBrackets == 0 && p.zshSubParens == 0 && (r == ',' || r == ']')
+}
+
+func (p *Parser) advanceLitZshSubPattern(r rune) {
+	p.pos = p.quotedPos()
+	p.newQuotedLit(r)
+loop:
+	for r != runeEOF {
+		switch r {
+		case '\\':
+			p.rune()
+		case escNewl:
+			p.appendQuotedEscNewl()
+		case '[':
+			p.zshSubBrackets++
+		case '(':
+			p.zshSubParens++
+		case ')':
+			if p.zshSubParens > 0 {
+				p.zshSubParens--
+			}
+		case ']', ',':
+			if p.zshSubDelimiter(r) {
+				break loop
+			}
+			if r == ']' && p.zshSubBrackets > 0 {
+				p.zshSubBrackets--
+			}
+		default:
+			if p.zshSubWordPart(r) {
+				break loop
+			}
+		}
+		r = p.rune()
+	}
+	p.tok, p.val = _Lit, p.endLit()
 }
 
 func (p *Parser) isLitRedir() bool {
