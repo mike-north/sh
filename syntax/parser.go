@@ -515,12 +515,14 @@ type Parser struct {
 	recoveredErrors  int
 	recoverErrorsMax int
 
-	forbidNested   bool
-	zshParamQuoted bool
+	forbidNested bool
+	paramQuoted  bool
 
 	// Split arithmetic openers can replay input and reuse nested expansions.
-	splitInput *splitParenInput
-	splitPeak  int
+	splitInput        *splitParenInput
+	splitCommand      *splitParenCommand
+	splitPeak         int // peak nesting on the selected path
+	splitDecisionPeak int // peak across attempted alternatives, for cache reuse
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -624,8 +626,9 @@ func (p *Parser) reset() {
 	p.r, p.w = 0, 0
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
-	p.zshParamQuoted = false
-	p.splitInput, p.splitPeak = nil, 0
+	p.paramQuoted = false
+	p.splitInput, p.splitCommand = nil, nil
+	p.splitPeak, p.splitDecisionPeak = 0, 0
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1368,6 +1371,7 @@ func (p *Parser) wordPart() WordPart {
 			case '\'':
 				sq.Right = p.nextPos()
 				sq.Value = p.endLit()
+				p.observeSplitCommandQuote(sq.Value)
 
 				p.rune()
 				p.next()
@@ -1481,7 +1485,10 @@ func (p *Parser) wordPart() WordPart {
 }
 
 func (p *Parser) cmdSubst() *CmdSubst {
+	command := p.splitCommand
+	p.splitCommand = nil
 	cs := p.cmdSubstBody()
+	p.splitCommand = command
 	cs.Right = p.matched(cs.Left, dollParen, rightParen)
 	return cs
 }
@@ -1525,11 +1532,9 @@ func (p *Parser) dblQuoted() *DblQuoted {
 // as a literal.
 func (p *Parser) paramExp() *ParamExp {
 	old := p.quote
-	if p.lang.in(LangZsh) {
-		quoted := p.zshParamQuoted
-		p.zshParamQuoted = old == dblQuotes || quoted && old&(paramExpExp|paramExpRepl) != 0
-		defer func() { p.zshParamQuoted = quoted }()
-	}
+	quoted := p.paramQuoted
+	p.paramQuoted = p.inDoubleQuotes()
+	defer func() { p.paramQuoted = quoted }()
 	p.quote = runeByRune
 	// [ParamExp.Short] means we are parsing $exp rather than ${exp}.
 	pe := &ParamExp{
@@ -1627,6 +1632,23 @@ zshPrefixLoop:
 				pe.IsSet = true
 			}
 		}
+	}
+	if !pe.Short && pe.Length && (p.r == '?' || p.r == '-') {
+		// Decide between a length like ${#?} and a suffix like ${#?err}
+		// using the next logical rune, after removing continuations.
+		r, pos := p.r, p.nextPos()
+		p.rune()
+		if p.skipEscNewl() != '}' {
+			pe.Length = false
+			pe.Param = p.singleRuneLit(lengthPos, "#")
+			p.pos, p.tok = pos, quest
+			if r == '-' {
+				p.tok = minus
+			}
+			pe.Exp = p.paramExpExp()
+			return p.paramExpEnd(pe, old)
+		}
+		pe.Param = p.singleRuneLit(pos, string(r))
 	}
 	if pe.Param == nil {
 		if pe = p.paramExpParameter(pe, lengthPos); pe == nil {
@@ -1758,6 +1780,10 @@ zshPrefixLoop:
 			p.curErr("not a valid parameter expansion operator: %#q", string(tokRune))
 		}
 	}
+	return p.paramExpEnd(pe, old)
+}
+
+func (p *Parser) paramExpEnd(pe *ParamExp, old quoteState) *ParamExp {
 	if p.tok != _EOF && p.tok != rightBrace {
 		p.tok = p.paramToken(p.r)
 	}
@@ -1849,7 +1875,7 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 	// The parameter name itself, like $foo or $?.
 	switch p.r {
 	case '?', '-':
-		if pe.Length && p.peek() != '}' {
+		if pe.Short && pe.Length && p.peek() != '}' {
 			// actually ${#-default}, not ${#-}; fix the ambiguity
 			pe.Length = false
 			pe.Param = p.singleRuneLit(lengthPos, "#")
@@ -2477,12 +2503,23 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 
 func (p *Parser) subshell(s *Stmt) {
 	sub := &Subshell{Lparen: p.pos}
+	command := p.splitCommand
+	first := command != nil && !command.sawSubshell && command.open == p.pos
+	if first {
+		command.sawSubshell, command.inSubshell = true, true
+	}
 	// A subshell shares the surrounding pending heredocs, unlike a command
 	// substitution. Its next newline must still consume those document bodies.
 	old := p.quote
 	p.quote = subCmd
 	p.next()
 	sub.Stmts, sub.Last = p.followStmts("(", sub.Lparen)
+	if first {
+		command.inSubshell = false
+		if p.tok == rightParen && p.skipEscNewl() == ')' {
+			command.arithmetic = true
+		}
+	}
 	p.quote = old
 	sub.Rparen = p.matched(sub.Lparen, leftParen, rightParen)
 	s.Cmd = sub

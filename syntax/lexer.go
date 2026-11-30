@@ -369,6 +369,9 @@ skipSpace:
 				}
 				r = p.rune()
 			}
+			if p.splitCommand != nil {
+				p.splitCommand.observeText(p.lang, p.litBs)
+			}
 			if p.keepComments {
 				*p.curComs = append(*p.curComs, Comment{
 					Hash: p.pos,
@@ -713,9 +716,12 @@ func (p *Parser) dqToken(r rune) token {
 	panic("unreachable")
 }
 
+func (p *Parser) inDoubleQuotes() bool {
+	return p.quote == dblQuotes || p.paramQuoted && p.quote&(paramExpExp|paramExpRepl) != 0
+}
+
 func (p *Parser) zshDoubleQuoted() bool {
-	return p.lang.in(LangZsh) && (p.quote == dblQuotes ||
-		p.zshParamQuoted && p.quote&(paramExpExp|paramExpRepl) != 0)
+	return p.lang.in(LangZsh) && p.inDoubleQuotes()
 }
 
 func (p *Parser) dollarToken(quoted bool) token {
@@ -1253,6 +1259,7 @@ loop:
 		}
 	}
 	p.tok, p.val = tok, p.endLit()
+	p.observeSplitCommandQuote(p.val)
 }
 
 func (p *Parser) advanceLitHdoc(r rune) {

@@ -43,7 +43,12 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"split nested arithmetic", printf + "$(\\\n(1+(2*3)))\n", "<7>\n", langResolvedVariants, ""},
 		{"nested continued expansions", printf + "$(\\\n($(\\\n(1+2))+3))\n", "<6>\n", langResolvedVariants, ""},
 		{"nested split command fallback", printf + strings.Repeat("$(\\\n(a=", 8) + ":" + strings.Repeat("); printf 1)", 8) + "\n", "<1>\n", langBashLike, ""},
+		{"fallback after discarded depth refusal", deepSplitCommand(8), "<~~~~~~~~1second>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"fallback after default depth refusal", deepSplitCommand(maxNesting + 1), "<" + strings.Repeat("~", maxNesting+1) + "1second>\n", langResolvedVariants &^ LangPOSIX, ""},
 		{"quoted command with comment", printf + "\"$(\\\n(printf first # ))\n); printf second)\"\n", "<firstsecond>\n", langBashLike, ""},
+		{"quoted parameter command with comment", "x=ok; " + printf + "\"${x:+$(\\\n(printf first # ))\n); printf second)}\"\n", "<firstsecond>\n", langBashLike, ""},
+		{"Zsh command with quote in comment", printf + "$(\\\n(printf first # '\n); printf second)\n", "<firstsecond>\n", LangZsh, ""},
+		{"Zsh command with balanced quoted parentheses", printf + "$(\\\n(printf \"a(b)\"; printf one); printf second)\n", "<a(b)onesecond>\n", LangZsh, ""},
 		{"bracket after empty quote in delimiter", "cat <<''$[1]\nbody\n$[1]\n", "body\n", langResolvedVariants, ""},
 		{"split bracket after empty quote in delimiter", "cat <<''$\\\n[1]\nbody\n$[1]\n", "body\n", langResolvedVariants, ""},
 		{"Zsh heredoc bracket arithmetic", "cat <<EOF\n$\\\n[1+2]\nEOF\n", "3\n", LangBash | LangBats | LangZsh, ""},
@@ -55,6 +60,8 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"split length prefix", "x=abc; " + printf + "\"${#\\\nx}\"\n", "<3>\n", langResolvedVariants, ""},
 		{"continued argument count", "set -- 1 2; " + printf + "\"${#\\\n}\"\n", "<2>\n", langResolvedVariants, ""},
 		{"continued hash with default", "set -- 1 2; " + printf + "\"${#\\\n-fallback}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
+		{"continued special length", continuedSpecialLength, "<1>\n", langResolvedVariants, ""},
+		{"continued count with question operator", "set -- one two; " + printf + "\"${#\\\n?\\\nerror}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
 		{"special parameter end", "false\n" + printf + "\"${?\\\n}\"\n", "<1>\n", langResolvedVariants, ""},
 		{"CR after backslash pair", printf + "a\\\\\r\necho next\n", "<a\\\r>\nnext\n", langResolvedVariants, ""},
 		{"escaped CR in delimiter", "cat <<EOF\\\r\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
@@ -67,7 +74,11 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		for lang := range tc.langs.bits() {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
 				t.Parallel()
-				parser := NewParser(Variant(lang), KeepComments(true))
+				opts := []ParserOption{Variant(lang), KeepComments(true)}
+				if tc.name == "fallback after discarded depth refusal" {
+					opts = append(opts, ParseNestingLimit(8))
+				}
+				parser := NewParser(opts...)
 				printer := NewPrinter()
 				sources := []string{tc.source}
 				for pass := range 3 {
@@ -87,7 +98,8 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 						quoted := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted)
 						_, command := quoted.Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
-					case "split command fallback", "split command fallback after dollar", "split command fallback separated closer":
+					case "split command fallback", "split command fallback after dollar", "split command fallback separated closer",
+						"fallback after discarded depth refusal", "fallback after default depth refusal":
 						_, command := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
 					case "special parameter end":
@@ -114,39 +126,44 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 					if runtime.GOOS == "windows" && lang.in(langBashLike) && usesLiteralCR {
 						t.Skip("Git Bash removes carriage returns while reading source")
 					}
-					dialect := lang
-					if dialect == LangBats {
-						dialect = LangBash
-					}
-					shell := externalShells[dialect]
-					shell.require(t)
 					dir := t.TempDir()
 					for i, src := range sources {
 						if tc.name == "Bats parameter operand" {
 							// Bash runs the test body as a function.
 							src = strings.Replace(src, "@test \"operand\"", "test_operand()", 1) + "test_operand\n"
 						}
-						var args []string
-						if shell.cmd == "zsh" {
-							args = []string{"-f"}
-						}
-						cmd := exec.CommandContext(t.Context(), shell.cmd, args...)
-						cmd.Dir = dir
-						if shell.cmd == "zsh" {
-							cmd.Env = append(cmd.Environ(), "TMPPREFIX="+filepath.Join(dir, "zsh"))
-						}
-						cmd.Stdin = strings.NewReader(src)
-						var stderr bytes.Buffer
-						cmd.Stderr = &stderr
-						got, err := cmd.Output()
-						qt.Assert(t, qt.IsNil(err), qt.Commentf("format %d stderr: %s", i, &stderr))
-						qt.Check(t, qt.Equals(stderr.String(), ""))
+						got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
+						qt.Assert(t, qt.IsNil(err), qt.Commentf("format %d stderr: %s", i, stderr))
+						qt.Check(t, qt.Equals(stderr, ""))
 						qt.Check(t, qt.Equals(string(got), want), qt.Commentf("format %d:\n%s", i, src))
 					}
 				})
 			})
 		}
 	}
+}
+
+func runEscapeEdgeShell(t *testing.T, lang LangVariant, dir, src string) ([]byte, string, error) {
+	t.Helper()
+	if lang == LangBats {
+		lang = LangBash
+	}
+	shell := externalShells[lang]
+	shell.require(t)
+	var args []string
+	if shell.cmd == "zsh" {
+		args = []string{"-f"}
+	}
+	cmd := exec.CommandContext(t.Context(), shell.cmd, args...)
+	cmd.Dir = dir
+	if shell.cmd == "zsh" {
+		cmd.Env = append(cmd.Environ(), "TMPPREFIX="+filepath.Join(dir, "zsh"))
+	}
+	cmd.Stdin = strings.NewReader(src)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	got, err := cmd.Output()
+	return got, stderr.String(), err
 }
 
 // Keep these cases separate from the shell round trips. The compact
@@ -195,6 +212,7 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 			for _, src := range []string{
 				"echo $((1)\\\n)",
 				"echo $\\\n((1)\\\n)",
+				"echo $(\\\n(1)\\\n)",
 			} {
 				// Bash accepts a split arithmetic closer. We keep the base
 				// parse error because recording its span would change the AST API.
@@ -208,16 +226,11 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 
 func TestSplitArithmeticFallbackMatchesBase(t *testing.T) {
 	t.Parallel()
-	for lang := range langResolvedVariants.bits() {
+	for lang := range (langResolvedVariants &^ LangPOSIX).bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang), KeepComments(true))
-			for _, rest := range []string{
-				"printf first))",
-				"printf first); printf second)",
-				"printf first # ))\n); printf second)",
-				"1)\\\n)",
-			} {
-				// A space forces a command substitution on the base.
+			for _, rest := range []string{"printf first); printf second)", "printf first) )"} {
+				// A space forces the same command substitution on the base.
 				want, err := p.Parse(newStrictReader("echo $( ("+rest), "")
 				qt.Assert(t, qt.IsNil(err))
 				got, err := p.Parse(iotest.OneByteReader(newStrictReader("echo $(\\\n("+rest)), "")
@@ -285,6 +298,18 @@ func TestNestedSplitArithmeticDepthLimit(t *testing.T) {
 	qt.Check(t, qt.IsNil(file))
 }
 
+func TestNestedSplitArithmeticDefaultDepthLimit(t *testing.T) {
+	t.Parallel()
+	const depth = maxNesting/2 + 1
+	for _, opener := range []string{"$((", "$(\\\n("} {
+		src := "echo " + strings.Repeat(opener, depth) + "1" + strings.Repeat("))", depth)
+		_, err := NewParser().Parse(newStrictReader(src), "")
+		var parseErr ParseError
+		qt.Assert(t, qt.ErrorAs(err, &parseErr))
+		qt.Check(t, qt.Equals(parseErr.Text, "nesting is deeper than 10000 levels"))
+	}
+}
+
 func TestSplitArithmeticOpenersMatchCompactSuite(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
@@ -328,15 +353,44 @@ const continuedInvalidArithmetic = "printf '<%s>\\n' $\\\n(\\\n(printf first))\n
 
 func TestContinuedInvalidArithmetic(t *testing.T) {
 	t.Parallel()
-	for lang := range langResolvedVariants.bits() {
-		t.Run(lang.String(), func(t *testing.T) {
-			p := NewParser(Variant(lang))
-			f, err := p.Parse(newStrictReader(continuedInvalidArithmetic), "")
-			// All four shells reject this arithmetic expression.
-			qt.Assert(t, qt.IsNil(err))
-			_, command := f.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*CmdSubst)
-			qt.Check(t, qt.IsTrue(command))
-		})
+	const printf = "printf '<%s>\\n' "
+	for _, tc := range []struct {
+		source string
+		langs  LangVariant
+	}{
+		{continuedInvalidArithmetic, langResolvedVariants},
+		{printf + "$(\\\n(printf first))\n", langResolvedVariants},
+		{printf + "$(\\\n(printf first # ))\n); printf second)\n", langResolvedVariants},
+		{printf + "\"$(\\\n(printf first # ))\n); printf second)\"\n", langResolvedVariants &^ langBashLike},
+		{printf + "\"$(\\\n(printf first # ' ))\n); printf second)\"\n", langResolvedVariants},
+		{printf + "$(\\\n(printf \"a))\"; printf one); printf second)\n", LangZsh},
+		{printf + "$(\\\n(printf 'a))'; printf one); printf second)\n", LangZsh},
+		{deepSplitCommand(8), LangPOSIX},
+	} {
+		for lang := range tc.langs.bits() {
+			t.Run(lang.String()+"/"+tc.source, func(t *testing.T) {
+				p := NewParser(Variant(lang))
+				compact := strings.ReplaceAll(tc.source, "\\\n", "")
+				_, err := p.Parse(newStrictReader(compact), "")
+				var compactErr ParseError
+				qt.Assert(t, qt.ErrorAs(err, &compactErr))
+				_, err = p.Parse(iotest.OneByteReader(newStrictReader(tc.source)), "")
+				var splitErr ParseError
+				qt.Assert(t, qt.ErrorAs(err, &splitErr))
+				qt.Check(t, qt.Equals(splitErr.Text, compactErr.Text))
+				qt.Check(t, qt.Equals(splitErr.Incomplete, compactErr.Incomplete))
+				t.Run("shell", func(t *testing.T) {
+					dir := t.TempDir()
+					for _, src := range []string{tc.source, compact} {
+						got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
+						var exitErr *exec.ExitError
+						qt.Check(t, qt.ErrorAs(err, &exitErr))
+						qt.Check(t, qt.HasLen(got, 0))
+						qt.Check(t, qt.IsTrue(stderr != ""))
+					}
+				})
+			})
+		}
 	}
 }
 
@@ -347,12 +401,17 @@ func TestContinuedSpecialLength(t *testing.T) {
 	for lang := range langResolvedVariants.bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang))
-			f, err := p.Parse(iotest.OneByteReader(newStrictReader(continuedSpecialLength)), "")
+			compact := strings.ReplaceAll(continuedSpecialLength, "\\\n", "")
+			want, err := p.Parse(newStrictReader(compact), "")
 			qt.Assert(t, qt.IsNil(err))
-			pe := f.Stmts[2].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
-			// The shells interpret this as the length of the exit status.
-			qt.Check(t, qt.IsFalse(pe.Length))
-			qt.Check(t, qt.Equals(pe.Param.Value, "#"))
+			got, err := p.Parse(iotest.OneByteReader(newStrictReader(continuedSpecialLength)), "")
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.CmpEquals(got, want, cmpOpt))
+			pe := got.Stmts[2].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
+			qt.Check(t, qt.IsTrue(pe.Length))
+			qt.Check(t, qt.Equals(pe.Param.Value, "?"))
+			qt.Check(t, qt.Equals(pe.Param.Pos(), NewPos(uint(strings.IndexByte(continuedSpecialLength, '?')), 2, 1)))
+			qt.Check(t, qt.Equals(pe.Param.End(), posAddCol(pe.Param.Pos(), 1)))
 		})
 	}
 }
@@ -371,11 +430,17 @@ func TestSplitCommandDepthLimit(t *testing.T) {
 		{"configured", 8, 8},
 		{"default", 0, maxNesting + 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := NewParser(ParseNestingLimit(tc.limit))
-			_, err := p.Parse(newStrictReader(deepSplitCommand(tc.tildes)), "")
-			// Bash treats the tildes as one assignment value.
-			qt.Check(t, qt.IsNotNil(err))
-		})
+		for lang := range (langResolvedVariants &^ LangPOSIX).bits() {
+			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+				p := NewParser(Variant(lang), ParseNestingLimit(tc.limit))
+				src := deepSplitCommand(tc.tildes)
+				spaced := strings.Replace(src, "$(\\\n(", "$( (", 1)
+				want, err := p.Parse(newStrictReader(spaced), "")
+				qt.Assert(t, qt.IsNil(err))
+				got, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.CmpEquals(got, want, cmpOpt))
+			})
+		}
 	}
 }

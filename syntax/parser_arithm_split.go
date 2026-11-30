@@ -19,14 +19,27 @@ func (p *Parser) splitParen() WordPart {
 	// The rune is the second opening parenthesis. Use its raw offset so
 	// large inputs cannot alias when the exported Pos runs out of bits.
 	offset := p.offs + int64(p.bsp) - int64(p.w)
-	key := splitParenKey{offset, p.openBquotes, p.openBquoteDbls, p.zshParamQuoted}
-	outerPeak := p.splitPeak
-	p.splitPeak = p.openNodes
-	defer func() { p.splitPeak = max(p.splitPeak, outerPeak) }()
+	key := splitParenKey{offset, p.openBquotes, p.openBquoteDbls, p.inDoubleQuotes()}
+	outerPeak, outerDecisionPeak := p.splitPeak, p.splitDecisionPeak
+	p.splitPeak, p.splitDecisionPeak = p.openNodes, p.openNodes
+	defer func() {
+		p.splitPeak = max(p.splitPeak, outerPeak)
+		p.splitDecisionPeak = max(p.splitDecisionPeak, outerDecisionPeak)
+	}()
 
-	if saved, ok := p.splitInput.parens[key]; ok && p.canReuseSplitParen() &&
-		p.openNodes+saved.depth <= p.nestingLimit() {
+	saved, found := p.splitInput.parens[key]
+	// If both alternatives failed at a shallower depth, the command
+	// alternative cannot make this expansion valid at a deeper depth.
+	commandFailed := found && saved.err != nil && p.openNodes >= saved.startDepth && p.canReuseSplitParen()
+	limit := p.nestingLimit()
+	// A depth refusal on the arithmetic path also holds at any deeper
+	// nesting if the command alternative has already failed.
+	arithmeticRefused := saved.startDepth+saved.depth > limit
+	if found && p.canReuseSplitParen() && (p.openNodes == saved.startDepth ||
+		p.openNodes+saved.decisionDepth <= limit ||
+		commandFailed && (arithmeticRefused || p.openNodes+saved.depth <= limit)) {
 		p.splitPeak += saved.depth
+		p.splitDecisionPeak += saved.decisionDepth
 		if saved.err != nil {
 			p.errPass(saved.err)
 			return saved.part
@@ -43,28 +56,50 @@ func (p *Parser) splitParen() WordPart {
 		ar.Unsigned = true
 	}
 	ar.X = probe.followArithm(dollDblParen, ar.Left)
-	p.splitPeak = max(p.splitPeak, probe.splitPeak)
-	if probe.splitPeak > p.nestingLimit() {
-		// A depth refusal ends parsing, even if a different grammar
-		// might have needed less nesting.
-		p.errPass(probe.err)
-		return ar
-	}
+	p.splitDecisionPeak = max(p.splitDecisionPeak, probe.splitPeak, probe.splitDecisionPeak)
 	if probe.err == nil && probe.tok == rightParen && probe.r == ')' {
+		p.splitPeak = probe.splitPeak
 		end := probe.splitLexerEnd()
 		end.restore(p)
 		p.saveSplitParen(key, ar, end)
 		return p.endSplitParen(ar)
 	}
+	if probe.err == nil {
+		probe.arithmMatchingErr(ar.Left, dollDblParen, dblRightParen)
+		if probe.err == nil {
+			probe.matchingErr(ar.Left, dollDblParen, dblRightParen)
+		}
+	}
+	// Dash keeps the arithmetic interpretation even without a pair of
+	// closing parentheses.
+	if p.lang.in(LangPOSIX) || commandFailed {
+		p.splitPeak = probe.splitPeak
+		p.errPass(probe.err)
+		if !commandFailed {
+			p.saveSplitParen(key, ar, splitLexer{})
+		}
+		return ar
+	}
 
 	canSave := p.canReuseSplitParen()
+	command := splitParenCommand{
+		open:   p.nextPos(),
+		quoted: p.inDoubleQuotes(),
+	}
+	oldCommand := p.splitCommand
+	p.splitCommand = &command
 	cs := p.cmdSubstBody()
-	if p.err != nil || p.tok != rightParen {
-		p.endSplitParen(cs)
-		if canSave && p.err != nil {
-			p.saveSplitParen(key, cs, splitLexer{})
+	p.splitCommand = oldCommand
+	if p.err != nil || p.tok != rightParen || !command.sawSubshell || command.arithmetic {
+		// A failed command attempt leaves the compact arithmetic error.
+		p.splitDecisionPeak = max(p.splitDecisionPeak, p.splitPeak)
+		p.splitPeak = probe.splitPeak
+		p.err = nil
+		p.errPass(probe.err)
+		if canSave {
+			p.saveSplitParen(key, ar, splitLexer{})
 		}
-		return cs
+		return ar
 	}
 	if canSave && len(p.accComs) == 0 {
 		p.saveSplitParen(key, cs, p.splitLexerEnd())
@@ -78,9 +113,10 @@ func (p *Parser) splitArithmParser() *Parser {
 	probe.f = p.f
 	probe.stopAt = p.stopAt
 	probe.openNodes, probe.parseDepthLimit = p.openNodes, p.parseDepthLimit
-	probe.splitInput, probe.splitPeak = p.splitInput, p.openNodes
+	probe.splitInput = p.splitInput
+	probe.splitPeak, probe.splitDecisionPeak = p.openNodes, p.openNodes
 	probe.openBquotes, probe.openBquoteDbls = p.openBquotes, p.openBquoteDbls
-	probe.zshParamQuoted = p.zshParamQuoted
+	probe.paramQuoted = p.paramQuoted
 	probe.quote = p.quote
 	p.splitLexerEnd().restore(probe)
 	probe.rune() // consume the second opening parenthesis
@@ -102,14 +138,16 @@ func (p *Parser) endSplitParen(part WordPart) WordPart {
 type splitParenKey struct {
 	offset              int64
 	backquotes, dblBack int
-	zshParamQuoted      bool
+	paramQuoted         bool
 }
 
 type splitParenResult struct {
-	part  WordPart
-	err   error
-	end   splitLexer
-	depth int // additional nesting used to choose and parse this expansion
+	part          WordPart
+	err           error
+	end           splitLexer
+	startDepth    int
+	depth         int // additional nesting on the selected path
+	decisionDepth int // additional nesting across attempted alternatives
 }
 
 func (p *Parser) canReuseSplitParen() bool {
@@ -117,8 +155,75 @@ func (p *Parser) canReuseSplitParen() bool {
 }
 
 func (p *Parser) saveSplitParen(key splitParenKey, part WordPart, end splitLexer) {
-	if p.splitPeak <= p.nestingLimit() {
-		p.splitInput.parens[key] = splitParenResult{part, p.err, end, p.splitPeak - p.openNodes}
+	p.splitInput.parens[key] = splitParenResult{
+		part: part, err: p.err, end: end,
+		startDepth:    p.openNodes,
+		depth:         p.splitPeak - p.openNodes,
+		decisionDepth: max(p.splitPeak, p.splitDecisionPeak) - p.openNodes,
+	}
+}
+
+// splitParenCommand observes the initial subshell in the command
+// alternative. A closing pair belonging to the arithmetic interpretation
+// makes the arithmetic error decisive, even if that same text makes a
+// syntactically valid command substitution.
+type splitParenCommand struct {
+	open                    Pos
+	quoted                  bool
+	sawSubshell, inSubshell bool
+	arithmetic              bool
+	zshTextDepth            int
+}
+
+func (p *Parser) observeSplitCommandQuote(text string) {
+	if c := p.splitCommand; c != nil && c.inSubshell && p.lang.in(LangZsh) {
+		c.observeText(p.lang, []byte(text))
+	}
+}
+
+func (c *splitParenCommand) observeText(lang LangVariant, text []byte) {
+	zsh := lang.in(LangZsh)
+	var quote byte
+	depth := 0
+	if zsh {
+		depth = c.zshTextDepth
+	}
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b == '\\' && quote != '\'' {
+			i++
+			continue
+		}
+		if quote != 0 {
+			if b == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch b {
+		case '\'', '"', '`':
+			// Zsh counts parentheses inside quoted text.
+			if !zsh {
+				quote = b
+			}
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			} else if lang.in(langBashLike) && !c.quoted ||
+				c.inSubshell && !lang.in(langBashLike) && i+1 < len(text) && text[i+1] == ')' {
+				c.arithmetic = true
+			}
+		}
+	}
+	if zsh {
+		c.zshTextDepth = depth
+	}
+	// The initial arithmetic-delimiter scan still looks for balanced
+	// quotes before it can retry using command syntax and skip the comment.
+	if quote != 0 && (c.inSubshell || lang.in(langBashLike)) {
+		c.arithmetic = true
 	}
 }
 
