@@ -833,12 +833,13 @@ func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, r *Redirect, 
 	if w == nil {
 		return nil, false, false, errors.New("printed heredoc delimiter must be a single word")
 	}
-	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(&Redirect{Op: op, Word: w}, p.lang)
+	printed := &Redirect{Op: op, Word: w}
+	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(printed, p.lang)
 	if err == errBashHeredocQuoteMarker && autoDialect && r.ClosePos.IsValid() && r.Word.Pos().IsValid() {
 		// A parsed delimiter that matched with these bytes already present
 		// could not have used the Bash rule. Keep rejecting new markers.
 		if _, _, _, originalErr := decodeHeredocDelimiter(r, p.lang); originalErr == errBashHeredocQuoteMarker {
-			err = nil
+			stop, quoted, nonASCIIUnicode, err = decodeHeredocDelimiter(printed, LangPOSIX)
 		}
 	}
 	if err != nil {
