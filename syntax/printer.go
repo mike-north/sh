@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"mvdan.cc/sh/v3/fileutil"
+	"mvdan.cc/sh/v3/internal"
 )
 
 // PrinterOption is a function which can be passed to NewPrinter
@@ -700,11 +701,11 @@ func (p *Printer) hdocBody(r *Redirect, quoted bool) {
 // hdocNeedsNewline reports whether a heredoc's body was cut short
 // in the middle of a line, by EOF or by a closing backquote.
 func hdocNeedsNewline(r *Redirect) bool {
-	if r.Hdoc == nil || r.ClosePos.IsValid() {
+	if r.Hdoc == nil || len(r.Hdoc.Parts) == 0 || r.ClosePos.IsValid() {
 		return false
 	}
 	lit, ok := r.Hdoc.Parts[len(r.Hdoc.Parts)-1].(*Lit)
-	return !ok || !strings.HasSuffix(lit.Value, "\n")
+	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, r.Op == DashHdoc, lit.Pos().Offset(), lit.End().Offset())
 }
 
 // newline prints between zero and two newlines.

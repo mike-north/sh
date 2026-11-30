@@ -1035,13 +1035,12 @@ func (r *Runner) hdocString(rd *syntax.Redirect) string {
 
 // hdocNeedsNewline reports whether a here-document body was cut short
 // in the middle of a line, by EOF or by a closing backquote.
-// Keep in sync with the copy in the syntax package's printer.
 func hdocNeedsNewline(rd *syntax.Redirect) bool {
 	if rd.Hdoc == nil || len(rd.Hdoc.Parts) == 0 || rd.ClosePos.IsValid() {
 		return false
 	}
 	lit, ok := rd.Hdoc.Parts[len(rd.Hdoc.Parts)-1].(*syntax.Lit)
-	return !ok || !strings.HasSuffix(lit.Value, "\n")
+	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, rd.Op == syntax.DashHdoc, lit.Pos().Offset(), lit.End().Offset())
 }
 
 func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, error) {

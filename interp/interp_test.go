@@ -4727,7 +4727,7 @@ func TestLegacyJSONHeredocClosingTabs(t *testing.T) {
 
 	var printed strings.Builder
 	qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, decoded)))
-	qt.Check(t, qt.Equals(printed.String(), "cat <<-EOF\n\tbody\n\nEOF\n"))
+	qt.Check(t, qt.Equals(printed.String(), "cat <<-EOF\n\tbody\nEOF\n"))
 
 	var out bytes.Buffer
 	runner, err := interp.New(interp.StdIO(nil, &out, nil), interp.ExecHandlers(testExecHandler))
@@ -4735,7 +4735,7 @@ func TestLegacyJSONHeredocClosingTabs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), runnerRunTimeout)
 	defer cancel()
 	qt.Assert(t, qt.IsNil(runner.Run(ctx, decoded)))
-	qt.Check(t, qt.Equals(out.String(), "body\n\n"))
+	qt.Check(t, qt.Equals(out.String(), "body\n"))
 }
 
 func TestRunnerUnsupported(t *testing.T) {
