@@ -560,37 +560,7 @@ func (p *Parser) regToken(r rune) token {
 		}
 		return or
 	case '$':
-		switch p.rune() {
-		case '\'':
-			if !p.lang.in(langBashLike | LangMirBSDKorn | LangZsh) {
-				break
-			}
-			p.rune()
-			return dollSglQuote
-		case '"':
-			if !p.lang.in(langBashLike | LangMirBSDKorn) {
-				break
-			}
-			p.rune()
-			return dollDblQuote
-		case '{':
-			p.rune()
-			return dollBrace
-		case '[':
-			if !p.lang.in(langBashLike) {
-				// latter to not tokenise ${$[@]} as $[
-				break
-			}
-			p.rune()
-			return dollBrack
-		case '(':
-			if p.rune() == '(' {
-				p.rune()
-				return dollDblParen
-			}
-			return dollParen
-		}
-		return dollar
+		return p.dollarToken(false)
 	case '(':
 		if p.rune() == '(' && p.lang.in(langBashLike|LangMirBSDKorn|LangZsh) && p.quote != testExpr {
 			p.rune()
@@ -718,26 +688,45 @@ func (p *Parser) dqToken(r rune) token {
 		// properly handle backslashes in the lexer.
 		return bckQuote
 	case '$':
-		switch p.rune() {
-		case '{':
-			p.rune()
-			return dollBrace
-		case '[':
-			if !p.lang.in(langBashLike) {
-				break
-			}
-			p.rune()
-			return dollBrack
-		case '(':
-			if p.rune() == '(' {
-				p.rune()
-				return dollDblParen
-			}
-			return dollParen
-		}
-		return dollar
+		return p.dollarToken(true)
 	}
 	panic("unreachable")
+}
+
+func (p *Parser) dollarToken(quoted bool) token {
+	// A backslash-LF pair is removed before deciding what the dollar
+	// introduces. Keep p.pos at the original dollar.
+	r := p.rune()
+	for r == escNewl {
+		r = p.rune()
+	}
+	switch r {
+	case '\'':
+		if !quoted && p.lang.in(langBashLike|LangMirBSDKorn|LangZsh) {
+			p.rune()
+			return dollSglQuote
+		}
+	case '"':
+		if !quoted && p.lang.in(langBashLike|LangMirBSDKorn) {
+			p.rune()
+			return dollDblQuote
+		}
+	case '{':
+		p.rune()
+		return dollBrace
+	case '[':
+		if p.lang.in(langBashLike) {
+			p.rune()
+			return dollBrack
+		}
+	case '(':
+		if p.rune() == '(' {
+			p.rune()
+			return dollDblParen
+		}
+		return dollParen
+	}
+	return dollar
 }
 
 func (p *Parser) paramToken(r rune) token {
