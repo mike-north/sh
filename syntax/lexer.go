@@ -89,7 +89,9 @@ retry:
 			p.col++
 			goto retry
 		case '\r':
-			if p.peek() == '\n' { // \r\n turns into \n
+			// Keep the CR after a backslash. Only backslash-LF is a
+			// continuation, while plain CRLF is still a line ending.
+			if p.r != '\\' && p.peek() == '\n' {
 				p.col++
 				goto retry
 			}
@@ -107,11 +109,6 @@ retry:
 			} else if p.peek() == '\n' {
 				p.bsp++
 				p.w, p.r = 1, escNewl
-				return escNewl
-			} else if p1, p2 := p.peekTwo(); p1 == '\r' && p2 == '\n' { // \\\r\n turns into \\\n
-				p.col++
-				p.bsp += 2
-				p.w, p.r = 2, escNewl
 				return escNewl
 			}
 			// TODO: why is this necessary to ensure correct position info?

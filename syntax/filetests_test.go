@@ -5508,66 +5508,72 @@ var fileTests = []fileTestCase{
 	// Backslash-CRLF cases from mvdan/sh#795 and regressions for sh-ast#121.
 	fileTest(
 		[]string{"foo \\\r\n a b"},
-		langFile(litCall("foo", "a", "b")),
-		printsAs("foo \\\n\ta b"),
+		langFile(stmts(litCall("foo", "\\\r"), litCall("a", "b"))),
+		printsAs("foo \\\r\na b"),
 	),
 	fileTest(
 		[]string{"foo \\\r\n"},
-		langFile(litWord("foo")),
-		printsAs("foo"),
+		langFile(litCall("foo", "\\\r")),
+		printsAs("foo \\\r"),
 	),
 	fileTest(
 		[]string{"wh\\\r\nile a; do b; done"},
-		langFile(&WhileClause{Cond: litStmts("a"), Do: litStmts("b")}),
-		flipConfirm2(langResolvedVariants),
-		printsAs("while\n\ta\ndo b; done"),
+		langErr2("2:8: `do` can only be used in a loop"),
 	),
 	fileTest(
-		[]string{"foo <<'EOF'\nbar\\\r\nEOF", "foo <<'EOF'\nbar\\\r\nEOF\r\n"},
+		[]string{"foo <<'EOF'\nbar\\\r\nEOF"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
 				Op:   Hdoc,
 				Word: word(sglQuoted("EOF")),
-				Hdoc: litWord("bar\\\n"),
+				Hdoc: litWord("bar\\\r\n"),
 			}},
 		}),
-		printsAs("foo <<'EOF'\nbar\\\nEOF"),
+	),
+	fileTest(
+		[]string{"foo <<'EOF'\nbar\\\r\nEOF\r\n"},
+		langFile(&Stmt{
+			Cmd: litCall("foo"),
+			Redirs: []*Redirect{{
+				Op:   Hdoc,
+				Word: word(sglQuoted("EOF")),
+				Hdoc: litWord("bar\\\r\n"),
+			}},
+		}),
+		// Plain CRLF closes the heredoc in our parser, but not in mksh.
+		flipConfirm2(LangMirBSDKorn),
+		printsAs("foo <<'EOF'\nbar\\\r\nEOF"),
 	),
 	fileTest(
 		[]string{"'foo\\\r\nbar'"},
-		langFile(sglQuoted("foo\\\nbar")),
-		printsAs("'foo\\\nbar'"),
+		langFile(sglQuoted("foo\\\r\nbar")),
 	),
 	fileTest(
 		[]string{"fo\\\r\no\"bar\""},
-		langFile(word(lit("foo"), dblQuoted(lit("bar")))),
-		printsAs(`foo"bar"`),
+		langFile(&File{Stmts: []*Stmt{litStmt("fo\\\r"), stmt(call(word(lit("o"), dblQuoted(lit("bar")))))}}),
 	),
 	fileTest(
 		[]string{"$\\\r\nà"},
-		langFile(word(lit("$"), lit("à"))),
-		printsAs("$à"),
+		langFile(&File{Stmts: []*Stmt{stmt(call(word(lit("$"), lit("\\\r")))), litStmt("à")}}),
 	),
 	fileTest(
 		[]string{"$((3\\\r\n % 7))"},
-		langFile(arithmExp(&BinaryArithm{Op: Rem, X: litWord("3"), Y: litWord("7")})),
-		printsAs("$((3 % 7))"),
+		langFile(arithmExp(&BinaryArithm{Op: Rem, X: litWord("3\\\r"), Y: litWord("7")})),
+		printsAs("$((3\\\r % \\\n7))"),
 	),
 	fileTest(
 		[]string{"foo$\\\r\n"},
-		langFile(word(lit("foo"), lit("$"))),
-		printsAs("foo$"),
+		langFile(word(lit("foo"), lit("$"), lit("\\\r"))),
+		printsAs("foo$\\\r"),
 	),
 	fileTest(
 		[]string{"printf '%s|' a\\\r\nb"},
-		langFile(call(litWord("printf"), word(sglQuoted("%s|")), litWord("ab"))),
-		printsAs("printf '%s|' ab"),
+		langFile(stmts(call(litWord("printf"), word(sglQuoted("%s|")), litWord("a\\\r")), litCall("b"))),
 	),
 	fileTest(
 		[]string{"printf '%s|' \"x\\\r\ny\""},
-		langFile(call(litWord("printf"), word(sglQuoted("%s|")), word(dblQuoted(lit("x"), lit("y"))))),
-		printsAs("printf '%s|' \"x\\\ny\""),
+		langFile(call(litWord("printf"), word(sglQuoted("%s|")), word(dblQuoted(lit("x\\\r\ny"))))),
 	),
 	fileTest(
 		[]string{"cat <<EOF\nx\\\r\ny\nEOF"},
@@ -5576,15 +5582,14 @@ var fileTests = []fileTestCase{
 			Redirs: []*Redirect{{
 				Op:   Hdoc,
 				Word: litWord("EOF"),
-				Hdoc: word(lit("x"), lit("y\n")),
+				Hdoc: litWord("x\\\r\ny\n"),
 			}},
 		}),
-		printsAs("cat <<EOF\nx\\\ny\nEOF"),
 	),
 	fileTest(
 		[]string{"`printf '%s|' a\\\r\nb`"},
-		langFile(cmdSubst(stmt(call(litWord("printf"), word(sglQuoted("%s|")), litWord("ab"))))),
-		printsAs("$(printf '%s|' ab)"),
+		langFile(cmdSubst(stmts(call(litWord("printf"), word(sglQuoted("%s|")), litWord("a\\\r")), litCall("b"))...)),
+		printsAs("$(\n\tprintf '%s|' a\\\r\n\tb\n)"),
 	),
 }
 
@@ -5681,7 +5686,11 @@ func (c sanityChecker) checkPos(node Node, pos Pos, strs ...string) {
 			gotErr = got
 		}
 		got = strings.ReplaceAll(got, "\x00", "")
-		got = strings.ReplaceAll(got, "\r\n", "\n")
+		lines := strings.Split(got, "\\\r\n")
+		for i, line := range lines {
+			lines[i] = strings.ReplaceAll(line, "\r\n", "\n")
+		}
+		got = strings.Join(lines, "\\\r\n")
 		if !strings.Contains(want, "\\\n") {
 			// Hack to let "foobar" match the input "foo\\\nbar".
 			got = strings.ReplaceAll(got, "\\\n", "")
@@ -5769,7 +5778,7 @@ func (c sanityChecker) visit(node Node) bool {
 		posLine := node.Pos().Line()
 		endLine := node.End().Line()
 		switch {
-		case strings.Contains(c.src, "\\\n"), strings.Contains(c.src, "\\\r\n"):
+		case strings.Contains(c.src, "\\\n"):
 		case !strings.Contains(node.Value, "\n") && posLine != endLine:
 			c.tb.Errorf("Lit without newlines has Pos/End lines %d and %d",
 				posLine, endLine)
