@@ -14,6 +14,7 @@ import (
 	"github.com/go-quicktest/qt"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"mvdan.cc/sh/v3/internal"
 	"mvdan.cc/sh/v3/syntax"
 	"mvdan.cc/sh/v3/syntax/typedjson"
 )
@@ -45,7 +46,8 @@ func TestZshParameterContinuation(t *testing.T) {
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
 			parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-			printer := syntax.NewPrinter(syntax.PrinterVariant(syntax.LangZsh))
+			printer := syntax.NewPrinter()
+			internal.SetPrinterVariant(printer, int(syntax.LangZsh))
 			sources := []string{fixture.Source}
 			for pass := 1; pass <= 3; pass++ {
 				src := sources[pass-1]

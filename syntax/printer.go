@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"mvdan.cc/sh/v3/fileutil"
+	"mvdan.cc/sh/v3/internal"
 )
 
 // PrinterOption is a function which can be passed to NewPrinter
@@ -20,10 +21,14 @@ import (
 // call it directly, for example KeepPadding(true)(printer).
 type PrinterOption func(*Printer)
 
-// PrinterVariant selects the shell variant used to format a syntax tree.
-// Use the same variant as the parser. The default is [LangBash].
-func PrinterVariant(lang LangVariant) PrinterOption {
+func printerVariant(lang LangVariant) PrinterOption {
 	return func(p *Printer) { p.lang = lang }
+}
+
+func init() {
+	internal.SetPrinterVariant = func(printer any, variant int) {
+		printerVariant(LangVariant(variant))(printer.(*Printer))
+	}
 }
 
 // Indent sets the number of spaces used for indentation. If set to 0,

@@ -25,9 +25,7 @@ func TestExportedAPI(t *testing.T) {
 	want, err := os.ReadFile("testdata/exported-api-a119ecd1.txt")
 	qt.Assert(t, qt.IsNil(err))
 
-	// Record the branch's one extra declaration before hiding the hook.
 	got := exportedAPI(t, "..")
-	got = strings.Replace(got, "func PrinterVariant(LangVariant) PrinterOption\n", "", 1)
 	qt.Check(t, qt.CmpEquals(got, string(want)))
 }
 

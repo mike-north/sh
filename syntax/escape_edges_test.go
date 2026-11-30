@@ -83,7 +83,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 					opts = append(opts, ParseNestingLimit(8))
 				}
 				parser := NewParser(opts...)
-				printer := NewPrinter(PrinterVariant(lang))
+				printer := NewPrinter(printerVariant(lang))
 				sources := []string{tc.source}
 				for pass := range 3 {
 					file, err := parser.Parse(newStrictReader(sources[pass]), "")
@@ -550,7 +550,7 @@ func TestContinuedHashParameterOperators(t *testing.T) {
 			for lang := range (langResolvedVariants &^ LangZsh).bits() {
 				t.Run(lang.String()+"/"+exp, func(t *testing.T) {
 					parser := NewParser(Variant(lang))
-					printer := NewPrinter(PrinterVariant(lang))
+					printer := NewPrinter(printerVariant(lang))
 					source := func(continuation string) string {
 						return command + "\"${" + continuation + exp + "}\"\n"
 					}
