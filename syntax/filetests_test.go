@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -704,6 +705,11 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 		t.Parallel()
 		bash := externalShells[LangBash]
 		bash.require(t)
+		// Formatting changes source locations in Bash's EOF diagnostics.
+		// Preserve the diagnostic, including the wanted delimiter or quote.
+		const bashLine = `(?m)^((?:[^\n]*[/\\])?bash(?:\.exe)?: line )[0-9]+`
+		heredocEOF := regexp.MustCompile(bashLine + `(: warning: here-document at line )[0-9]+( delimited by end-of-file \(wanted )`)
+		unexpectedEOF := regexp.MustCompile(bashLine + `(: unexpected EOF while looking for matching )`)
 		type result struct {
 			stdout, stderr string
 			status         int
@@ -721,7 +727,9 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 			if err := cmd.Run(); err != nil && cmd.ProcessState.ExitCode() < 0 {
 				t.Fatalf("running Bash: %v", err)
 			}
-			return result{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
+			diagnostics := heredocEOF.ReplaceAllString(stderr.String(), "${1}N${2}N${3}")
+			diagnostics = unexpectedEOF.ReplaceAllString(diagnostics, "${1}N${2}")
+			return result{stdout.String(), diagnostics, cmd.ProcessState.ExitCode()}
 		}
 		if got := run(t, `printf %s $'\u00e9'`); got != (result{stdout: "é"}) {
 			skipExternal(t, "Bash requires the C.utf8 locale")
