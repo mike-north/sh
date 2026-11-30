@@ -5,6 +5,7 @@ package syntax
 
 import (
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -5519,6 +5520,13 @@ var fileTests = []fileTestCase{
 	fileTest(
 		[]string{"wh\\\r\nile a; do b; done"},
 		langErr2("2:8: `do` can only be used in a loop"),
+		func(c *fileTestCase) {
+			// Git Bash on Windows drops CR before recognizing the
+			// continuation, so its external syntax check accepts while.
+			if runtime.GOOS == "windows" {
+				c.flipConfirmSet = LangBash
+			}
+		},
 	),
 	fileTest(
 		[]string{"foo <<'EOF'\nbar\\\r\nEOF"},
