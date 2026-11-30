@@ -1329,7 +1329,9 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	// Only compare complete lines, starting before any tabs stripped by <<-.
 	// A continuation with nothing before it still starts a complete
 	// tab-stripping line in Bash, dash, and mksh.
-	matchLine := p.lineStart && (r != escNewl || p.quote == hdocBodyTabs && p.lang != LangZsh)
+	joinTabs := p.quote == hdocBodyTabs && p.lang != LangZsh
+	matchLine := (p.lineStart || p.hdocContinuation) && (r != escNewl || joinTabs)
+	p.hdocContinuation = false
 	for r == escNewl {
 		r = p.rune()
 	}
@@ -1340,7 +1342,10 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	for p.quote == hdocBodyTabs && r == '\t' {
 		r = p.rune()
 	}
-	lStart := len(p.litBs) - p.w
+	lStart := len(p.litBs)
+	if r != escNewl && r != runeEOF {
+		lStart -= p.w
+	}
 	atLineStart := true
 	var lPos Pos
 	stop := p.hdocStops[len(p.hdocStops)-1]
@@ -1351,6 +1356,7 @@ func (p *Parser) advanceLitHdoc(r rune) {
 		}
 		switch r {
 		case escNewl, '$':
+			p.hdocContinuation = r == escNewl && joinTabs && matchLine && lStart == len(p.litBs)
 			p.val = p.endLit()
 			return
 		case '\\': // escaped byte follows
