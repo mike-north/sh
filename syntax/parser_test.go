@@ -141,6 +141,18 @@ func TestTabStrippingCloserAfterContinuationOnlyLine(t *testing.T) {
 	}
 }
 
+func TestTabStrippingCloserAfterIndentedContinuation(t *testing.T) {
+	t.Parallel()
+	const src = "cat <<-EOF\n\t\\\n\tEOF\nprintf 'after\\n'\n"
+	for _, lang := range []LangVariant{LangBash, LangPOSIX, LangMirBSDKorn} {
+		t.Run(lang.String(), func(t *testing.T) {
+			t.Parallel()
+			_, err := NewParser(Variant(lang)).Parse(strings.NewReader(src), "")
+			qt.Check(t, qt.ErrorMatches(err, ".*unclosed here-document.*"))
+		})
+	}
+}
+
 func TestHeredocDelimiterAfterBackquoteContinuation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
