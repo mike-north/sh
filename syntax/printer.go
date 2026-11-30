@@ -703,14 +703,6 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 func (p *Printer) wordPart(wp, next WordPart) {
 	switch wp := wp.(type) {
 	case *Lit:
-		// Zsh can leave a dollar literal when a continuation separates
-		// it from an opener inside double quotes. Keep it literal when
-		// printing the parts together.
-		if next, ok := next.(*Lit); ok && wp.Value == "$" &&
-			next.Pos().Line() > wp.Pos().Line() &&
-			(strings.HasPrefix(next.Value, "(") || strings.HasPrefix(next.Value, "[")) {
-			p.w.WriteByte('\\')
-		}
 		p.writeLit(wp.Value)
 		// An odd number of trailing backslashes would escape whatever
 		// follows, such as the newline ending a file; escape the last
@@ -865,9 +857,13 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		}
 	case pe.Slice != nil:
 		p.w.WriteByte(':')
+		if pe.Slice.Offset != nil {
+			p.advanceLine(pe.Slice.Offset.Pos().Line())
+		}
 		p.arithmExpr(pe.Slice.Offset, true, true)
 		if pe.Slice.Length != nil {
 			p.w.WriteByte(':')
+			p.advanceLine(pe.Slice.Length.Pos().Line())
 			p.arithmExpr(pe.Slice.Length, true, false)
 		}
 	case pe.Repl != nil:

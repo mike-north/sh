@@ -6,6 +6,7 @@ package syntax
 import (
 	"bytes"
 	"io"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -718,17 +719,29 @@ func (p *Parser) dollarToken(quoted bool) token {
 	// introduces. Keep p.pos at the original dollar.
 	r := p.rune()
 	if r == escNewl {
-		r = p.skipEscNewl()
-		if p.lang.in(LangZsh) && p.quote == dblQuotes {
+		var continuations int
+		for r == escNewl {
+			continuations++
+			r = p.rune()
+		}
+		if p.lang.in(LangZsh) && (p.quote == dblQuotes ||
+			p.zshParamQuoted && p.quote&(paramExpExp|paramExpRepl) != 0) {
 			// Zsh recognizes these openers inside double quotes only
 			// when they immediately follow the dollar.
 			switch r {
-			case '(':
-				return dollar
+			case '(', '[':
+				// Keep the source spelling. Removing the continuation
+				// would turn this literal into an expansion in Zsh.
+				p.val = "$" + strings.Repeat("\\\n", continuations)
+				return _Lit
 			case '{':
 				// Zsh consumes the dollar but keeps the braces as text.
 				p.pos = p.nextPos()
-				p.advanceLitDquote(r)
+				if p.quote == dblQuotes {
+					p.advanceLitDquote(r)
+				} else {
+					p.advanceLitOther(r)
+				}
 				return p.tok
 			}
 		}
@@ -749,19 +762,138 @@ func (p *Parser) dollarToken(quoted bool) token {
 		p.skipEscNewl()
 		return dollBrace
 	case '[':
-		if p.lang.in(langBashLike) {
+		if p.lang.in(langBashLike | LangZsh) {
 			p.rune()
 			return dollBrack
 		}
 	case '(':
-		p.rune()
-		if p.skipEscNewl() == '(' {
+		r = p.rune()
+		if r == escNewl {
+			r = p.skipEscNewl()
+			// Dash treats the split opener as arithmetic even if the
+			// closing pair is missing. The other shells can fall back
+			// to a command substitution whose first command is a subshell.
+			if r == '(' && !p.lang.in(LangPOSIX) {
+				switch p.splitArithmCloser() {
+				case arithmNoCloser:
+					return dollParen
+				case arithmSplitCloser:
+					p.tok = rightParen
+					p.matchingErr(p.pos, dollDblParen, dblRightParen)
+					return _EOF
+				}
+			}
+		}
+		if r == '(' {
 			p.rune()
 			return dollDblParen
 		}
 		return dollParen
 	}
 	return dollar
+}
+
+type arithmCloser uint8
+
+const (
+	arithmNoCloser arithmCloser = iota
+	arithmAdjacentCloser
+	arithmSplitCloser
+)
+
+// splitArithmCloser checks for a closing pair before classifying a
+// continuation-split opener. Reuse the arithmetic lexer so parentheses inside
+// quotes and nested expansions do not affect the outer pair. The primary lexer
+// stays on the second opening parenthesis for either interpretation.
+func (p *Parser) splitArithmCloser() arithmCloser {
+	offset := p.offs + int64(p.bsp) - 1
+	if closer, ok := p.splitArithm[offset]; ok {
+		return closer
+	}
+	p.enterNode()
+	defer p.leaveNode()
+	if p.err != nil {
+		return arithmNoCloser
+	}
+	if p.splitArithm == nil {
+		p.splitArithm = make(map[int64]arithmCloser)
+	}
+
+	probe := NewParser(Variant(p.lang))
+	probe.reset()
+	probe.f = p.f
+	probe.quote = arithmExpr
+	probe.offs, probe.line, probe.col = offset+1, p.line, p.col+1
+	probe.openBquotes, probe.openBquoteDbls = p.openBquotes, p.openBquoteDbls
+	probe.openNodes, probe.parseDepthLimit = p.openNodes, p.parseDepthLimit
+	probe.splitArithm = p.splitArithm
+	probe.src = bytes.NewReader(p.bs[p.bsp:])
+	if p.readErr == nil {
+		ahead := &arithmReadAhead{src: p.src}
+		probe.src = io.MultiReader(probe.src, ahead)
+		defer func() {
+			if ahead.data.Len() == 0 && ahead.err == nil {
+				return
+			}
+			remainder := p.src
+			if ahead.err != nil {
+				remainder = ahead
+			}
+			p.src = io.MultiReader(bytes.NewReader(ahead.data.Bytes()), remainder)
+		}()
+	}
+	closer := probe.scanArithmCloser()
+	p.splitArithm[offset] = closer
+	return closer
+}
+
+func (p *Parser) scanArithmCloser() arithmCloser {
+	depth := 0
+	p.rune()
+	for p.next(); p.err == nil && p.tok != _EOF; {
+		switch p.tok {
+		case leftParen:
+			depth++
+		case rightParen:
+			if depth == 0 {
+				switch {
+				case p.r == ')':
+					return arithmAdjacentCloser
+				case p.r == escNewl && p.skipEscNewl() == ')':
+					return arithmSplitCloser
+				}
+				return arithmNoCloser
+			}
+			depth--
+		case sglQuote, dollSglQuote, dblQuote, dollDblQuote, bckQuote,
+			dollar, dollBrace, dollParen, dollDblParen, dollBrack:
+			p.enterNode()
+			part := p.wordPart()
+			p.leaveNode()
+			if part == nil {
+				return arithmNoCloser
+			}
+			continue // wordPart already took the next token
+		}
+		p.next()
+	}
+	return arithmNoCloser
+}
+
+type arithmReadAhead struct {
+	src  io.Reader
+	data bytes.Buffer
+	err  error
+}
+
+func (r *arithmReadAhead) Read(dst []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	n, err := r.src.Read(dst)
+	r.data.Write(dst[:n])
+	r.err = err
+	return n, err
 }
 
 func (p *Parser) paramToken(r rune) token {

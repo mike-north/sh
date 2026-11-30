@@ -515,7 +515,11 @@ type Parser struct {
 	recoveredErrors  int
 	recoverErrorsMax int
 
-	forbidNested bool
+	forbidNested   bool
+	zshParamQuoted bool
+
+	// Reuse split arithmetic decisions during lookahead and the actual parse.
+	splitArithm map[int64]arithmCloser
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -613,6 +617,8 @@ func (p *Parser) reset() {
 	p.r, p.w = 0, 0
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
+	p.zshParamQuoted = false
+	p.splitArithm = nil
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1303,7 +1309,7 @@ func (p *Parser) wordPart() WordPart {
 			ar.Right = p.pos
 			p.next()
 		} else {
-			ar.Right, ar.RightEnd = p.arithmEnd(dollDblParen, ar.Left, old)
+			ar.Right = p.arithmEnd(dollDblParen, ar.Left, old)
 		}
 		return ar
 	case dollParen:
@@ -1494,6 +1500,11 @@ func (p *Parser) dblQuoted() *DblQuoted {
 // as a literal.
 func (p *Parser) paramExp() *ParamExp {
 	old := p.quote
+	if p.lang.in(LangZsh) {
+		quoted := p.zshParamQuoted
+		p.zshParamQuoted = old == dblQuotes || quoted && old&(paramExpExp|paramExpRepl) != 0
+		defer func() { p.zshParamQuoted = quoted }()
+	}
 	p.quote = runeByRune
 	// [ParamExp.Short] means we are parsing $exp rather than ${exp}.
 	pe := &ParamExp{
@@ -1556,13 +1567,23 @@ zshPrefixLoop:
 		p.rune()
 		*field = state
 	}
+	var lengthPos Pos
 	if !pe.Short || p.lang.in(LangZsh) {
 		// Prefixes, like ${#name} to get the length of a variable.
 		// Note that zsh allows the short forms $#name and $+name too,
 		// but not $%name nor $!name.
 		switch p.r {
 		case '#':
-			if p.paramNameStart(pe) {
+			lengthPos = p.nextPos()
+			if !pe.Short && p.peek() == '\\' {
+				p.rune()
+				r := p.skipEscNewl()
+				if paramNameStartRune(r) || r == '"' || r == runeEOF {
+					pe.Length = true
+				} else {
+					pe.Param = p.singleRuneLit(lengthPos, "#")
+				}
+			} else if p.paramNameStart(pe) {
 				pe.Length = true
 			}
 		case '%':
@@ -1582,9 +1603,11 @@ zshPrefixLoop:
 			}
 		}
 	}
-	if pe = p.paramExpParameter(pe); pe == nil {
-		p.quote = old
-		return nil // just "$"
+	if pe.Param == nil {
+		if pe = p.paramExpParameter(pe, lengthPos); pe == nil {
+			p.quote = old
+			return nil // just "$"
+		}
 	}
 	// In short mode, any indexing or suffixes is not allowed, and we don't require '}'.
 	// Zsh is an exception: $foo[1] and $foo[1,3] are valid. Note that $1[x] does not qualify.
@@ -1763,7 +1786,7 @@ func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
 	return left, quotePos
 }
 
-func (p *Parser) paramExpParameter(pe *ParamExp) *ParamExp {
+func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 	// Check for Zsh nested parameter expressions like ${(f)"$(foo)"}.
 	if left, quotePos := p.nestedParameterStart(pe); left != illegalTok {
 		var wp WordPart
@@ -1804,16 +1827,14 @@ func (p *Parser) paramExpParameter(pe *ParamExp) *ParamExp {
 		if pe.Length && p.peek() != '}' {
 			// actually ${#-default}, not ${#-}; fix the ambiguity
 			pe.Length = false
-			pos := p.nextPos()
-			pe.Param = p.lit(posAddCol(pos, -1), "#")
-			pe.Param.ValueEnd = pos
+			pe.Param = p.singleRuneLit(lengthPos, "#")
 			break
 		}
 		fallthrough
 	case '@', '*', '#', '!', '$':
 		r, pos := p.r, p.nextPos()
 		p.rune()
-		pe.Param = p.lit(pos, string(r))
+		pe.Param = p.singleRuneLit(pos, string(r))
 	default:
 		// Note that $1a is equivalent to ${1}a, but ${1a} is not.
 		// POSIX Shell says the latter is unspecified behavior, so match Bash's behavior.
@@ -1821,6 +1842,8 @@ func (p *Parser) paramExpParameter(pe *ParamExp) *ParamExp {
 		if pe.Short && singleRuneParam(p.r) {
 			p.val = string(p.r)
 			p.rune()
+			pe.Param = p.singleRuneLit(pos, p.val)
+			return pe
 		} else {
 			for p.newLit(p.r); p.r != runeEOF; p.rune() {
 				if !paramNameRune(p.r) && p.r != escNewl {
@@ -1842,6 +1865,12 @@ func (p *Parser) paramExpParameter(pe *ParamExp) *ParamExp {
 		pe.Param = p.lit(pos, p.val)
 	}
 	return pe
+}
+
+func (p *Parser) singleRuneLit(pos Pos, value string) *Lit {
+	lit := p.lit(pos, value)
+	lit.ValueEnd = posAddCol(pos, len(value))
+	return lit
 }
 
 func (p *Parser) paramExpExp() *Expansion {
@@ -2443,7 +2472,7 @@ func (p *Parser) arithmExpCmd(s *Stmt) {
 		ar.Unsigned = true
 	}
 	ar.X = p.followArithm(dblLeftParen, ar.Left)
-	ar.Right, _ = p.arithmEnd(dblLeftParen, ar.Left, old)
+	ar.Right = p.arithmEnd(dblLeftParen, ar.Left, old)
 	s.Cmd = ar
 }
 
@@ -2554,7 +2583,7 @@ func (p *Parser) loop(fpos Pos) Loop {
 			p.follow(p.pos, "expr", semicolon)
 		}
 		cl.Post = p.arithmExpr(false)
-		cl.Rparen, _ = p.arithmEnd(dblLeftParen, cl.Lparen, old)
+		cl.Rparen = p.arithmEnd(dblLeftParen, cl.Lparen, old)
 		p.got(semicolon)
 		p.got(_Newl)
 		return cl
