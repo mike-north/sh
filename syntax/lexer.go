@@ -290,7 +290,7 @@ func (p *Parser) noteSplitHeredocComment(text string) {
 	probe := NewParser(Variant(p.lang))
 	for w, err := range probe.WordsSeq(strings.NewReader("x#" + text)) {
 		if err == nil {
-			_, _, nonASCIIUnicode, _ := decodeHeredocDelimiter(&Redirect{Op: Hdoc, Word: w})
+			_, _, nonASCIIUnicode, _ := decodeHeredocDelimiter(&Redirect{Op: Hdoc, Word: w}, probe.lang)
 			if nonASCIIUnicode {
 				p.unicodeHeredoc = &Comment{Hash: p.pos}
 			}

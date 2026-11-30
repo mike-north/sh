@@ -802,6 +802,8 @@ func (p *Parser) postNested(s saveState) {
 	p.quote, p.buriedHdocs = s.quote, s.buriedHdocs
 }
 
+var errBashHeredocQuoteMarker = errors.New("heredoc delimiter contains a Bash quoting byte")
+
 type heredocWordFlags struct {
 	nonASCIIUnicode bool
 	quoteMarker     bool // a byte Bash prefixes with a marker during quote removal
@@ -809,7 +811,8 @@ type heredocWordFlags struct {
 
 // parsePrintedHeredocDelimiter uses the redirect lexer to check that the
 // printed opener contains exactly the expected operator and delimiter word.
-func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, op RedirOperator) ([]byte, bool, bool, error) {
+func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, r *Redirect, autoDialect bool) ([]byte, bool, bool, error) {
+	op := r.Op
 	if !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
 		return nil, false, false, errors.New("invalid bytes in printed heredoc delimiter")
 	}
@@ -830,7 +833,14 @@ func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, op RedirOpera
 	if w == nil {
 		return nil, false, false, errors.New("printed heredoc delimiter must be a single word")
 	}
-	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(&Redirect{Op: op, Word: w})
+	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(&Redirect{Op: op, Word: w}, p.lang)
+	if err == errBashHeredocQuoteMarker && autoDialect && r.ClosePos.IsValid() && r.Word.Pos().IsValid() {
+		// A parsed delimiter that matched with these bytes already present
+		// could not have used the Bash rule. Keep rejecting new markers.
+		if _, _, _, originalErr := decodeHeredocDelimiter(r, p.lang); originalErr == errBashHeredocQuoteMarker {
+			err = nil
+		}
+	}
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -845,7 +855,7 @@ func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, op RedirOpera
 	return stop, quoted, nonASCIIUnicode, nil
 }
 
-func decodeHeredocDelimiter(r *Redirect) (buf []byte, quoted, nonASCIIUnicode bool, err error) {
+func decodeHeredocDelimiter(r *Redirect, lang LangVariant) (buf []byte, quoted, nonASCIIUnicode bool, err error) {
 	buf = make([]byte, 0, 4)
 	var flags heredocWordFlags
 	for _, wp := range r.Word.Parts {
@@ -863,8 +873,8 @@ func decodeHeredocDelimiter(r *Redirect) (buf []byte, quoted, nonASCIIUnicode bo
 		err = errors.New("heredoc delimiter contains invalid UTF-8")
 	case bytes.ContainsRune(buf, '\n'):
 		err = errors.New("heredoc delimiter contains a newline")
-	case quoted && flags.quoteMarker:
-		err = errors.New("heredoc delimiter contains a Bash quoting byte")
+	case lang.in(langBashLike) && quoted && flags.quoteMarker:
+		err = errBashHeredocQuoteMarker
 	case r.Op == DashHdoc && len(buf) > 0 && buf[0] == '\t':
 		// Bash tries an exact match before stripping tabs from the line.
 		err = errors.New("heredoc delimiter starts with a tab after <<-")
@@ -923,7 +933,7 @@ func unquotedWordPart(buf []byte, wp WordPart, quotes bool, flags *heredocWordFl
 }
 
 func (p *Parser) readHeredocDelimiter(r *Redirect) ([]byte, bool, bool, error) {
-	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(r)
+	stop, quoted, nonASCIIUnicode, err := decodeHeredocDelimiter(r, p.lang)
 	if nonASCIIUnicode && p.unicodeHeredoc == nil {
 		p.unicodeHeredoc = r.Word
 	}

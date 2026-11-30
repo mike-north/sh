@@ -520,7 +520,7 @@ func (p *Printer) heredocWord(r *Redirect) error {
 		lang = heredocVariant(r.Word)
 	}
 	Variant(lang)(p.delimiterParser)
-	stop, quoted, nonASCIIUnicode, err := p.delimiterParser.parsePrintedHeredocDelimiter(prefix, text, r.Op)
+	stop, quoted, nonASCIIUnicode, err := p.delimiterParser.parsePrintedHeredocDelimiter(prefix, text, r, p.lang == LangAuto)
 	if err != nil {
 		return err
 	}

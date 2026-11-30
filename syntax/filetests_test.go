@@ -167,16 +167,35 @@ func TestQuotedHeredocMarkerBytesByDialect(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%02x", lang, marker), func(t *testing.T) {
 				t.Parallel()
 				src := fmt.Sprintf("cat <<'%c'\nbody\n%c\n", marker, marker)
-				_, err := NewParser(Variant(lang)).Parse(strings.NewReader(src), "")
-				qt.Check(t, qt.ErrorMatches(err, ".*heredoc delimiter contains a Bash quoting byte"))
-
+				parser := NewParser(Variant(lang))
+				parsed, err := parser.Parse(strings.NewReader(src), "")
+				const diagnostic = "heredoc delimiter contains a Bash quoting byte"
+				if lang.in(langBashLike) {
+					qt.Check(t, qt.ErrorMatches(err, ".*"+diagnostic))
+				} else {
+					qt.Assert(t, qt.IsNil(err))
+					qt.Check(t, qt.Equals(parsed.Stmts[0].Redirs[0].Hdoc.Lit(), "body\n"))
+					for _, mode := range []LangVariant{lang, LangAuto} {
+						printer := NewPrinter(PrinterVariant(mode))
+						var out strings.Builder
+						qt.Assert(t, qt.IsNil(printer.Print(&out, parsed)))
+						qt.Check(t, qt.Equals(out.String(), src))
+						_, err := parser.Parse(strings.NewReader(out.String()), "")
+						qt.Check(t, qt.IsNil(err))
+					}
+				}
 				f := fullProg(&Stmt{
 					Cmd:    litCall("cat"),
 					Redirs: []*Redirect{{Op: Hdoc, Word: word(sglQuoted(string(marker))), Hdoc: litWord("body\n")}},
 				})
 				var out strings.Builder
 				err = NewPrinter(PrinterVariant(lang)).Print(&out, f)
-				qt.Check(t, qt.ErrorMatches(err, "heredoc delimiter contains a Bash quoting byte"))
+				if lang.in(langBashLike) {
+					qt.Check(t, qt.ErrorMatches(err, diagnostic))
+				} else {
+					qt.Assert(t, qt.IsNil(err))
+					qt.Check(t, qt.Equals(out.String(), src))
+				}
 			})
 		}
 	}
@@ -712,7 +731,7 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 					formatted, parsed := roundTrip(t, NewParser(), f, mode.simplify, mode.minify)
 					qt.Assert(t, qt.Equals(len(parsed.Stmts), 1))
 					got := parsed.Stmts[0].Redirs[0]
-					stop, _, _, err := decodeHeredocDelimiter(got)
+					stop, _, _, err := decodeHeredocDelimiter(got, LangBash)
 					qt.Assert(t, qt.IsNil(err))
 					qt.Check(t, qt.Equals(string(stop), tc.want))
 					qt.Assert(t, qt.IsTrue(got.ClosePos.IsValid()))
@@ -6463,7 +6482,7 @@ func (c sanityChecker) visit(node Node) bool {
 			}
 			c.checkPos(node, r.OpPos, strs...)
 			if r.ClosePos.IsValid() {
-				stop, _, _, _ := decodeHeredocDelimiter(r)
+				stop, _, _, _ := decodeHeredocDelimiter(r, LangAuto)
 				c.checkPos(node, r.ClosePos, string(stop))
 			}
 		}

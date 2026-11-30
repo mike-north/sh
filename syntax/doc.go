@@ -7,7 +7,7 @@
 // The parser and printer decode Unicode scalar values in ANSI-C quoted
 // heredoc delimiters as UTF-8 regardless of locale. Unsupported delimiters
 // include ones with invalid UTF-8, embedded newlines, a leading tab after
-// <<-, or bytes that would receive Bash's internal quote marker. In files
+// <<-, or bytes that would receive Bash's internal quote marker in Bash-like variants. In files
 // using non-ASCII Unicode escapes in heredoc delimiters, the parser rejects
 // any bare carriage return outside quotes or heredoc bodies. It also rejects
 // a backslash followed by a carriage return outside a CR-preserving literal,
