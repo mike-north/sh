@@ -373,7 +373,7 @@ func formatStdin(name string) error {
 	}
 	l := lang.val
 	if l == syntax.LangAuto {
-		if l = langFromFilename(name); l == syntax.LangAuto {
+		if l = langFromFilename(name); l == syntax.LangAuto && !fromJSON.val {
 			shebangLang := fileutil.Shebang(src)
 			if err := l.Set(shebangLang); err != nil {
 				// Fall back to bash.
@@ -414,7 +414,6 @@ var ecQuery = editorconfig.Query{
 func propsOptions(lang syntax.LangVariant, props editorconfig.Section) (_ syntax.LangVariant, validLang bool) {
 	// if shell_variant is set to a valid string, it will take precedence
 	langErr := lang.Set(props.Get("shell_variant"))
-	syntax.Variant(lang)(parser)
 
 	size := uint(0)
 	if props.Get("indent_style") == "space" {
@@ -520,8 +519,6 @@ func formatBytes(src []byte, path string, fileLang syntax.LangVariant) error {
 			return err
 		}
 		fileLang, fileLangFromEditorConfig = propsOptions(fileLang, props)
-	} else {
-		syntax.Variant(fileLang)(parser)
 	}
 	syntax.PrinterVariant(fileLang)(printer)
 	var node syntax.Node
@@ -532,6 +529,7 @@ func formatBytes(src []byte, path string, fileLang syntax.LangVariant) error {
 			return err
 		}
 	} else {
+		syntax.Variant(fileLang)(parser)
 		node, err = parser.Parse(bytes.NewReader(src), path)
 		if err != nil {
 			if s, ok := err.(syntax.LangError); ok && lang.val == syntax.LangAuto {
