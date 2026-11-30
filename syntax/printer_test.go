@@ -1483,6 +1483,7 @@ func TestZshReverseSubscript(t *testing.T) {
 		{"${a[(r)foo", "", nil, "", ""},
 		{"${a[(r)$((1, 2))]}", "A", []string{"$((1, 2))"}, "", ""},
 		{"${a[(r)`printf ${b[1]}`]}", "C", []string{"`printf ${b[1]}`"}, "", "${a[(r)$(printf ${b[1]})]}"},
+		{"${a[(r)`printf a\\]b`]}", "C", []string{"`printf a\\]b`"}, "", "${a[(r)$(printf a\\]b)]}"},
 		{"${a[(r)[${b[1]},]]}", "LPL", []string{"[", "${b[1]}", ",]"}, "", ""},
 		{"${a[(r)(foo?|bar)#~^foo7]}", "L", []string{"(foo?|bar)#~^foo7"}, "", ""},
 		{"${a[(r)café$needle]}", "LP", []string{"café", "$needle"}, "", ""},
