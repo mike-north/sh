@@ -5,12 +5,15 @@
 - **cmd/shfmt**
   - Report printer errors when formatting a decoded AST with `--from-json`
 - **syntax**
-  - Record heredoc closing positions in `Redirect.ClosePos`
-  - Match heredoc delimiters only on complete lines
+  - Add `Redirect.ClosePos` to report the position of a heredoc closing word
+  - Add `PrinterVariant` to select the shell dialect for formatting heredoc delimiters
+  - Match heredoc delimiters only on complete logical lines, including inside backquotes
   - Decode ANSI-C escapes in heredoc delimiters, including Unicode escapes as UTF-8, and report unsupported delimiters
-  - Preserve heredoc delimiter words during simplification and derive closing lines from the printed openers
+  - Preserve heredoc delimiter words during simplification and derive closing lines from the printed openers using the shell dialect
   - Preserve vertical tabs and form feeds when printing quoted words and heredocs, and carriage returns in quoted data
   - Keep a backslash at the end of a quoted closing word out of the next queued heredoc
+- **interp**
+  - End a heredoc body cut short in the middle of a line with a newline
 
 ## [3.14.2] - 2026-11-26
 
