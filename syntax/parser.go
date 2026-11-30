@@ -518,8 +518,9 @@ type Parser struct {
 	forbidNested   bool
 	zshParamQuoted bool
 
-	// Reuse opener decisions during speculative parsing and the actual parse.
-	dollarParenCommands map[int64]bool
+	// Split arithmetic openers can replay input and reuse nested expansions.
+	splitInput *splitParenInput
+	splitPeak  int
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -592,11 +593,10 @@ const maxNesting = 10_000
 // or with restoring [Parser.openNodes] to its previous value.
 func (p *Parser) enterNode() {
 	p.openNodes++
-	limit := maxNesting
-	if p.parseDepthLimit > 0 {
-		limit = p.parseDepthLimit
+	if p.splitInput != nil {
+		p.splitPeak = max(p.splitPeak, p.openNodes)
 	}
-	if p.openNodes > limit {
+	if limit := p.nestingLimit(); p.openNodes > limit {
 		if p.parseDepthLimit > 0 {
 			// Use the existing terminal EOF path so recovery options cannot turn a
 			// resource refusal into resumed parsing or a successful partial tree.
@@ -605,6 +605,13 @@ func (p *Parser) enterNode() {
 			p.curErr("nesting is deeper than %d levels", limit)
 		}
 	}
+}
+
+func (p *Parser) nestingLimit() int {
+	if p.parseDepthLimit > 0 {
+		return p.parseDepthLimit
+	}
+	return maxNesting
 }
 
 func (p *Parser) leaveNode() { p.openNodes-- }
@@ -618,7 +625,7 @@ func (p *Parser) reset() {
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
 	p.zshParamQuoted = false
-	p.dollarParenCommands = nil
+	p.splitInput, p.splitPeak = nil, 0
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1314,6 +1321,14 @@ func (p *Parser) wordPart() WordPart {
 		return ar
 	case dollParen:
 		p.ensureNoNested(p.pos)
+		if p.r == escNewl {
+			old := p.preNested(subCmd)
+			r := p.skipEscNewl()
+			p.postNested(old)
+			if r == '(' && p.err == nil {
+				return p.splitParen()
+			}
+		}
 		return p.cmdSubst()
 	case dollar:
 		pe := p.paramExp()
@@ -1466,12 +1481,17 @@ func (p *Parser) wordPart() WordPart {
 }
 
 func (p *Parser) cmdSubst() *CmdSubst {
+	cs := p.cmdSubstBody()
+	cs.Right = p.matched(cs.Left, dollParen, rightParen)
+	return cs
+}
+
+func (p *Parser) cmdSubstBody() *CmdSubst {
 	cs := &CmdSubst{Left: p.pos}
 	old := p.preNested(subCmd)
 	p.next()
 	cs.Stmts, cs.Last = p.stmtList()
 	p.postNested(old)
-	cs.Right = p.matched(cs.Left, dollParen, rightParen)
 	return cs
 }
 

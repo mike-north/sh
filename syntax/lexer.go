@@ -758,173 +758,21 @@ func (p *Parser) dollarToken(quoted bool) token {
 		p.skipEscNewl()
 		return dollBrace
 	case '[':
-		if p.lang.in(langBashLike) || p.lang.in(LangZsh) && !p.forbidNested &&
+		// Bracket arithmetic in a heredoc body is independent of the
+		// literal spelling of a heredoc delimiter.
+		if p.lang.in(langBashLike|LangZsh) && !p.forbidNested &&
 			p.tok != hdoc && p.tok != dashHdoc {
 			p.rune()
 			return dollBrack
 		}
 	case '(':
-		p.rune()
-		if p.skipEscNewl() != '(' {
-			return dollParen
+		if p.rune() == '(' {
+			p.rune()
+			return dollDblParen
 		}
-		// Both compact and continued openers go through the same choice.
-		// Dash requires arithmetic here, even without a closing pair.
-		if !p.lang.in(LangPOSIX) && !p.forbidNested && p.dollarParenIsCommand() {
-			return dollParen
-		}
-		p.rune()
-		return dollDblParen
+		return dollParen
 	}
 	return dollar
-}
-
-type arithmCloser uint8
-
-const (
-	arithmNoCloser arithmCloser = iota
-	arithmAdjacentCloser
-	arithmSplitCloser
-)
-
-func (p *Parser) dollarParenIsCommand() bool {
-	offset := p.offs + int64(p.bsp) - 1
-	if command, ok := p.dollarParenCommands[offset]; ok {
-		return command
-	}
-	p.enterNode()
-	defer p.leaveNode()
-	if p.err != nil {
-		return false
-	}
-	if p.dollarParenCommands == nil {
-		p.dollarParenCommands = make(map[int64]bool)
-	}
-	var closer arithmCloser
-	var closePos Pos
-	p.readParenAlternative(func(probe *Parser) {
-		probe.quote = arithmExpr
-		closer, closePos = probe.scanArithmCloser()
-	})
-
-	command := false
-	if closer == arithmNoCloser || closer == arithmAdjacentCloser &&
-		p.lang.in(langBashLike) && p.quote == dblQuotes {
-		left := p.nextPos()
-		p.readParenAlternative(func(probe *Parser) {
-			probe.quote = subCmd
-			probe.keepComments = closePos.IsValid()
-			probe.pos, probe.tok = left, leftParen
-			probe.rune()
-			stmts, _ := probe.stmtList()
-			if probe.err != nil || probe.tok != rightParen {
-				return
-			}
-			// For a quoted Bash expansion, an apparent arithmetic
-			// closer can be part of a command's trailing comment.
-			command = closer == arithmNoCloser || trailingCommentContains(stmts, closePos)
-		})
-	}
-	p.dollarParenCommands[offset] = command
-	return command
-}
-
-func trailingCommentContains(stmts []*Stmt, pos Pos) bool {
-	found := false
-	for _, stmt := range stmts {
-		Walk(stmt, func(node Node) bool {
-			if stmt, ok := node.(*Stmt); ok {
-				for _, c := range stmt.Comments {
-					if c.Hash.After(stmt.Pos()) && pos.After(c.Hash) && c.End().After(pos) {
-						found = true
-						return false
-					}
-				}
-			}
-			return !found
-		})
-		if found {
-			break
-		}
-	}
-	return found
-}
-
-// readParenAlternative reuses the regular lexer and parser without changing
-// the primary lexer's position. Replay any bytes read beyond its buffer.
-func (p *Parser) readParenAlternative(run func(*Parser)) {
-	probe := NewParser(Variant(p.lang))
-	probe.reset()
-	probe.f = p.f
-	probe.offs, probe.line, probe.col = p.offs+int64(p.bsp), p.line, p.col+1
-	probe.openBquotes, probe.openBquoteDbls = p.openBquotes, p.openBquoteDbls
-	probe.openNodes, probe.parseDepthLimit = p.openNodes, p.parseDepthLimit
-	probe.dollarParenCommands = p.dollarParenCommands
-	probe.src = bytes.NewReader(p.bs[p.bsp:])
-	if p.readErr == nil {
-		ahead := &arithmReadAhead{src: p.src}
-		probe.src = io.MultiReader(probe.src, ahead)
-		defer func() {
-			if ahead.data.Len() == 0 && ahead.err == nil {
-				return
-			}
-			remainder := p.src
-			if ahead.err != nil {
-				remainder = ahead
-			}
-			p.src = io.MultiReader(bytes.NewReader(ahead.data.Bytes()), remainder)
-		}()
-	}
-	run(probe)
-}
-
-func (p *Parser) scanArithmCloser() (arithmCloser, Pos) {
-	depth := 0
-	p.rune()
-	for p.next(); p.err == nil && p.tok != _EOF; {
-		switch p.tok {
-		case leftParen:
-			depth++
-		case rightParen:
-			if depth == 0 {
-				switch {
-				case p.r == ')':
-					return arithmAdjacentCloser, p.pos
-				case p.r == escNewl && p.skipEscNewl() == ')':
-					return arithmSplitCloser, p.pos
-				}
-				return arithmNoCloser, Pos{}
-			}
-			depth--
-		case sglQuote, dollSglQuote, dblQuote, dollDblQuote, bckQuote,
-			dollar, dollBrace, dollParen, dollDblParen, dollBrack:
-			p.enterNode()
-			part := p.wordPart()
-			p.leaveNode()
-			if part == nil {
-				return arithmNoCloser, Pos{}
-			}
-			continue // wordPart already took the next token
-		}
-		p.next()
-	}
-	return arithmNoCloser, Pos{}
-}
-
-type arithmReadAhead struct {
-	src  io.Reader
-	data bytes.Buffer
-	err  error
-}
-
-func (r *arithmReadAhead) Read(dst []byte) (int, error) {
-	if r.err != nil {
-		return 0, r.err
-	}
-	n, err := r.src.Read(dst)
-	r.data.Write(dst[:n])
-	r.err = err
-	return n, err
 }
 
 func (p *Parser) paramToken(r rune) token {

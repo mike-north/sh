@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"bytes"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -40,10 +41,11 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"split command fallback after dollar", printf + "$\\\n(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
 		{"split command fallback separated closer", printf + "$(\\\n(printf first) )\n", "<first>\n", langResolvedVariants &^ LangPOSIX, ""},
 		{"split nested arithmetic", printf + "$(\\\n(1+(2*3)))\n", "<7>\n", langResolvedVariants, ""},
+		{"nested continued expansions", printf + "$(\\\n($(\\\n(1+2))+3))\n", "<6>\n", langResolvedVariants, ""},
+		{"nested split command fallback", printf + strings.Repeat("$(\\\n(a=", 8) + ":" + strings.Repeat("); printf 1)", 8) + "\n", "<1>\n", langBashLike, ""},
 		{"quoted command with comment", printf + "\"$(\\\n(printf first # ))\n); printf second)\"\n", "<firstsecond>\n", langBashLike, ""},
-		{"compact quoted command with comment", printf + "\"$((printf first # ))\n); printf second)\"\n", "<firstsecond>\n", langBashLike, ""},
-		{"Zsh bracket after empty quote in delimiter", "cat <<''$[1]\nbody\n$[1]\n", "body\n", LangZsh, ""},
-		{"Zsh split bracket after empty quote in delimiter", "cat <<''$\\\n[1]\nbody\n$[1]\n", "body\n", LangZsh, ""},
+		{"bracket after empty quote in delimiter", "cat <<''$[1]\nbody\n$[1]\n", "body\n", langResolvedVariants, ""},
+		{"split bracket after empty quote in delimiter", "cat <<''$\\\n[1]\nbody\n$[1]\n", "body\n", langResolvedVariants, ""},
 		{"Zsh heredoc bracket arithmetic", "cat <<EOF\n$\\\n[1+2]\nEOF\n", "3\n", LangBash | LangBats | LangZsh, ""},
 		{"Zsh unquoted bracket arithmetic", printf + "$\\\n[1+2]\n", "<3>\n", LangBash | LangBats | LangZsh, ""},
 		{"quoted substitution operand", "x=ok; " + printf + "\"${x:+$\\\n(printf fine)}\"\n", "<fine>\n", langResolvedVariants, "<$(printf fine)>\n"},
@@ -80,7 +82,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 						part := file.Stmts[1].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0]
 						_, substitution := part.(*CmdSubst)
 						qt.Check(t, qt.Equals(substitution, lang != LangZsh))
-					case "quoted command with comment", "compact quoted command with comment":
+					case "quoted command with comment":
 						quoted := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted)
 						_, command := quoted.Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
@@ -154,13 +156,12 @@ func TestCompactArithmeticCompatibility(t *testing.T) {
 		t.Run(lang.String(), func(t *testing.T) {
 			parser := NewParser(Variant(lang), KeepComments(true))
 			for _, src := range []string{
-				"printf '<%s>\\n' \"$((\nprintf first); printf second)\"",
+				"printf '<%s>\\n' \"$((\\\nprintf first); printf second)\"",
 				"printf '<%s>\\n' $((printf one # ' ))\n); printf two)",
+				"printf '<%s>\\n' \"$((printf first # ))\n); printf second)\"",
 			} {
 				_, err := parser.Parse(newStrictReader(src), "")
-				// The current lookahead accepts these as command substitutions
-				// outside POSIX mode, even when the shell diagnoses an error.
-				qt.Check(t, qt.Equals(err != nil, lang == LangPOSIX))
+				qt.Check(t, qt.IsNotNil(err))
 			}
 		})
 	}
@@ -170,12 +171,16 @@ func TestContinuedPartlyQuotedBracketDelimiter(t *testing.T) {
 	t.Parallel()
 	for lang := range langBashLike.bits() {
 		t.Run(lang.String(), func(t *testing.T) {
+			var compact *File
 			for _, word := range []string{"$[1]", "$\\\n[1]"} {
 				src := "cat <<''" + word + "\nbody\n$[1]\n"
-				_, err := NewParser(Variant(lang)).Parse(newStrictReader(src), "")
-				// Bash accepts both spellings and prints body.
-				qt.Assert(t, qt.IsNotNil(err))
-				qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "expansions not allowed")))
+				file, err := NewParser(Variant(lang)).Parse(newStrictReader(src), "")
+				qt.Assert(t, qt.IsNil(err))
+				if compact == nil {
+					compact = file
+					continue
+				}
+				qt.Check(t, qt.CmpEquals(file, compact, cmpOpt))
 			}
 		})
 	}
@@ -189,7 +194,6 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 			for _, src := range []string{
 				"echo $((1)\\\n)",
 				"echo $\\\n((1)\\\n)",
-				"echo $(\\\n(1)\\\n)",
 			} {
 				// Bash accepts a split arithmetic closer. We keep the base
 				// parse error because recording its span would change the AST API.
@@ -197,26 +201,30 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 				qt.Assert(t, qt.IsNotNil(err))
 				qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "without matching")))
 			}
-			// A matching pair selects arithmetic even if the contents are
-			// invalid as arithmetic but valid as a subshell command.
-			_, err := parser.Parse(newStrictReader("echo $(\\\n(printf first))"), "")
-			qt.Assert(t, qt.IsNotNil(err))
-			qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "arithmetic operator")))
-			if !lang.in(langBashLike) {
-				// These shells read the closing pair in the comment as
-				// part of an invalid arithmetic expansion.
-				const compact = "printf '%s' \"$((printf first # ))\n); printf second)\""
-				for _, src := range []string{compact, strings.ReplaceAll(compact, "$((", "$(\\\n(")} {
-					_, err := parser.Parse(newStrictReader(src), "")
-					qt.Assert(t, qt.IsNotNil(err))
-					qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "arithmetic operator")))
-				}
+		})
+	}
+}
+
+func TestSplitArithmeticFallbackMatchesBase(t *testing.T) {
+	t.Parallel()
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			p := NewParser(Variant(lang), KeepComments(true))
+			for _, rest := range []string{
+				"printf first))",
+				"printf first); printf second)",
+				"printf first # ))\n); printf second)",
+				"1)\\\n)",
+			} {
+				// A space forces a command substitution on the base.
+				want, err := p.Parse(newStrictReader("echo $( ("+rest), "")
+				qt.Assert(t, qt.IsNil(err))
+				got, err := p.Parse(iotest.OneByteReader(newStrictReader("echo $(\\\n("+rest)), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.CmpEquals(got, want, cmpOpt))
 			}
 		})
 	}
-	// Dash requires an arithmetic closer for this spelling.
-	_, err := NewParser(Variant(LangPOSIX)).Parse(strings.NewReader("echo $(\\\n(printf first); printf second)"), "")
-	qt.Check(t, qt.IsNotNil(err))
 }
 
 func TestZshUnquotedBracketDelimiterBaseError(t *testing.T) {
@@ -243,17 +251,37 @@ func TestSplitArithmeticLookaheadReader(t *testing.T) {
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			parser := NewParser()
-			want, err := parser.Parse(newStrictReader(tc.source), "")
-			qt.Assert(t, qt.IsNil(err))
-			got, err := parser.Parse(iotest.OneByteReader(newStrictReader(tc.source)), "")
-			qt.Assert(t, qt.IsNil(err))
-			qt.Check(t, qt.CmpEquals(got, want, cmpopts.EquateComparable(Pos{})))
-			args := got.Stmts[0].Cmd.(*CallExpr).Args
-			_, arithmetic := args[1].Parts[0].(*ArithmExp)
-			qt.Check(t, qt.Equals(arithmetic, tc.arithmetic))
-			qt.Check(t, qt.Equals(args[2].Lit(), "tail"))
+			for _, input := range []struct {
+				source string
+				reader func(io.Reader) io.Reader
+			}{
+				{tc.source, iotest.OneByteReader},
+				{tc.source + "\n", iotest.DataErrReader},
+			} {
+				want, err := parser.Parse(newStrictReader(input.source), "")
+				qt.Assert(t, qt.IsNil(err))
+				got, err := parser.Parse(input.reader(newStrictReader(input.source)), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.CmpEquals(got, want, cmpopts.EquateComparable(Pos{})))
+				args := got.Stmts[0].Cmd.(*CallExpr).Args
+				_, arithmetic := args[1].Parts[0].(*ArithmExp)
+				qt.Check(t, qt.Equals(arithmetic, tc.arithmetic))
+				qt.Check(t, qt.Equals(args[2].Lit(), "tail"))
+			}
 		})
 	}
+}
+
+func TestNestedSplitArithmeticDepthLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 128
+	parser := NewParser(ParseNestingLimit(limit), RecoverErrors(1000))
+	src := "echo " + strings.Repeat("$(\\\n(", 256) + "1" + strings.Repeat("))", 256)
+	file, err := parser.Parse(newStrictReader(src), "")
+	var depthErr ParseDepthError
+	qt.Assert(t, qt.ErrorAs(err, &depthErr))
+	qt.Check(t, qt.Equals(depthErr, ParseDepthError{MaxDepth: limit, Depth: limit + 1}))
+	qt.Check(t, qt.IsNil(file))
 }
 
 func TestSplitArithmeticOpenersMatchCompactSuite(t *testing.T) {
@@ -269,13 +297,11 @@ func TestSplitArithmeticOpenersMatchCompactSuite(t *testing.T) {
 					return
 				}
 				want, wantErr := parser.Parse(newStrictReader(src), "")
+				if wantErr != nil {
+					return // the split spelling can fall back to command syntax
+				}
 				got, gotErr := parser.Parse(iotest.OneByteReader(newStrictReader(split)), "")
 				msg := qt.Commentf("compact input: %q", src)
-				if wantErr != nil {
-					qt.Assert(t, qt.IsNotNil(gotErr), msg)
-					qt.Check(t, qt.CmpEquals(gotErr, wantErr, cmpOpt), msg)
-					return
-				}
 				qt.Assert(t, qt.IsNil(gotErr), msg)
 				qt.Check(t, qt.CmpEquals(got, want, cmpOpt), msg)
 			}
