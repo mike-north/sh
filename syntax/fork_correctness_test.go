@@ -40,11 +40,14 @@ func forkStdout(t *testing.T, executable, source string) string {
 	if err != nil {
 		t.Skipf("%s not installed", executable)
 	}
-	args := []string{"-c", source}
+	var args []string
 	if executable == "zsh" {
-		args = []string{"-f", "-c", source}
+		args = []string{"-f"}
 	}
 	cmd := exec.Command(path, args...)
+	// Feed the source as bytes so Git Bash on Windows cannot reinterpret
+	// backslashes when it decodes the command line.
+	cmd.Stdin = strings.NewReader(source)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()

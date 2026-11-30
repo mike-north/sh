@@ -3,6 +3,8 @@
 ## [3.14.4] - 2026-11-30
 
 - **syntax**
+  - Preserve carriage returns after backslashes and in heredocs with literal CR delimiters - mike-north/sh-ast#121
+  - Handle continuations directly after `$` and within `${…}`, including defaults on `$!`, a split `:-` inside arithmetic, and prefix removal on the argument count, while preserving literal bracket heredoc delimiters. Keep the base Zsh grammar and formatting inside `${…}` and preserve Zsh bracket arithmetic outside it - mike-north/sh-ast#122
   - Parse Zsh reverse-subscript patterns as words so substitutions are visible to AST walkers and glob patterns print unchanged - mike-north/sh-ast#90
 
 ## [3.14.2] - 2026-11-26

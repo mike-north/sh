@@ -91,6 +91,50 @@ func TestPartlyQuotedHeredocInBackquotes(t *testing.T) {
 	}
 }
 
+func TestDollarContinuation(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []LangVariant{LangBash, LangPOSIX} {
+		for _, suffix := range []string{"$", "?", "#", "@", "*", "!", "-", "0", "{x}", "(cmd)", "((1+2))", "'a'", "\"q\"", "[1+2]", "x"} {
+			for _, quote := range []string{"", `"`} {
+				t.Run(fmt.Sprintf("%s/%q", lang, quote+"$"+suffix+quote), func(t *testing.T) {
+					t.Parallel()
+					continuation := "\\\n"
+					if suffix == "x" {
+						continuation += "\\\n"
+					}
+					prefix := "echo " + quote
+					src := prefix + "$" + continuation + suffix + quote + " tail"
+					parser := NewParser(Variant(lang))
+					compact := prefix + "$" + suffix + quote + " tail"
+					want, err := parser.Parse(newStrictReader(compact), "")
+					qt.Assert(t, qt.IsNil(err))
+					file, err := parser.Parse(newStrictReader(src), "")
+					qt.Assert(t, qt.IsNil(err))
+					qt.Assert(t, qt.CmpEquals(file, want, cmpOpt))
+
+					parts := file.Stmts[0].Cmd.(*CallExpr).Args[1].Parts
+					if quote != "" {
+						parts = parts[0].(*DblQuoted).Parts
+					}
+					part := parts[0]
+					if _, literal := part.(*Lit); literal {
+						return // e.g. $'a' inside double quotes
+					}
+					start := uint(len(prefix))
+					suffixOffset := start + 1 + uint(len(continuation))
+					line := 1 + uint(strings.Count(continuation, "\n"))
+					length := uint(len(suffix))
+					qt.Check(t, qt.Equals(part.Pos(), NewPos(start, 1, start+1)))
+					qt.Check(t, qt.Equals(part.End(), NewPos(suffixOffset+length, line, length+1)))
+					if pe, ok := part.(*ParamExp); ok && pe.Short {
+						qt.Check(t, qt.Equals(pe.Param.Pos(), NewPos(suffixOffset, line, 1)))
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestParseFiles(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
@@ -365,9 +409,6 @@ func confirmParse(in, cmd string, wantErr bool) func(*testing.T) {
 		t.Parallel()
 		t.Logf("input: %s", in)
 		var opts []string
-		if strings.Contains(in, "\\\r\n") {
-			t.Skip("shells do not generally support CRLF line endings")
-		}
 		if cmd == "bash" && extGlobRe.MatchString(in) {
 			// otherwise bash refuses to parse these
 			// properly. Also avoid -n since that too makes
@@ -1509,11 +1550,6 @@ var errorCases = []errorCase{
 	errCase(
 		"<<`bar`\n`bar`",
 		langErr("1:3: expansions not allowed in heredoc words"),
-		flipConfirmAll, // we are stricter
-	),
-	errCase(
-		"<<\"$bar\"\n$bar",
-		langErr("1:4: expansions not allowed in heredoc words"),
 		flipConfirmAll, // we are stricter
 	),
 	errCase(

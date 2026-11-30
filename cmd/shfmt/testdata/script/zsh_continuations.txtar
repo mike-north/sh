@@ -1,0 +1,22 @@
+exec shfmt continued.zsh
+cmp stdout continued.golden
+
+stdin continued.zsh
+exec shfmt -ln=zsh
+cmp stdout continued.golden
+
+stdin bracket.zsh
+exec shfmt -ln=zsh
+cmp stdout bracket.golden
+
+-- continued.zsh --
+x=abcabc; printf '<%s>\n' "${x#\
+#a*}"
+-- continued.golden --
+x=abcabc
+printf '<%s>\n' "${x#\
+#a*}"
+-- bracket.zsh --
+printf '<%s>\n' "$[1,2]"
+-- bracket.golden --
+printf '<%s>\n' "$[1, 2]"

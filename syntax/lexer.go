@@ -89,7 +89,9 @@ retry:
 			p.col++
 			goto retry
 		case '\r':
-			if p.peek() == '\n' { // \r\n turns into \n
+			// Keep the CR after a backslash. Only backslash-LF is a
+			// continuation, while plain CRLF is still a line ending.
+			if p.r != '\\' && p.peek() == '\n' && !p.heredocKeepsCR() {
 				p.crlfOffset = p.offs + int64(p.bsp)
 				p.col++
 				goto retry
@@ -108,11 +110,6 @@ retry:
 			} else if p.peek() == '\n' {
 				p.bsp++
 				p.w, p.r = 1, escNewl
-				return escNewl
-			} else if p1, p2 := p.peekTwo(); p1 == '\r' && p2 == '\n' { // \\\r\n turns into \\\n
-				p.col++
-				p.bsp += 2
-				p.w, p.r = 2, escNewl
 				return escNewl
 			}
 			// TODO: why is this necessary to ensure correct position info?
@@ -155,6 +152,20 @@ decodeRune:
 	}
 	p.w = w
 	return p.r
+}
+
+func (p *Parser) skipEscNewl() rune {
+	for p.r == escNewl {
+		p.rune()
+	}
+	return p.r
+}
+
+// A delimiter with a literal trailing CR must match the CR on its closing
+// line. Read its body without CRLF normalization as well.
+func (p *Parser) heredocKeepsCR() bool {
+	return p.quote&(hdocBody|hdocBodyTabs) != 0 &&
+		len(p.hdocStops) > 0 && bytes.HasSuffix(p.hdocStops[len(p.hdocStops)-1], []byte{'\r'})
 }
 
 // fill reads more bytes from the input src into readBuf.
@@ -228,8 +239,14 @@ func (p *Parser) nextKeepSpaces() {
 		}
 	case dblQuotes:
 		switch r {
-		case '`', '"', '$':
+		case '"':
 			p.tok = p.dqToken(r)
+		case '`', '$':
+			if !p.forbidNested {
+				p.tok = p.dqToken(r)
+				break
+			}
+			fallthrough
 		default:
 			p.advanceLitDquote(r)
 		}
@@ -578,37 +595,7 @@ func (p *Parser) regToken(r rune) token {
 		}
 		return or
 	case '$':
-		switch p.rune() {
-		case '\'':
-			if !p.lang.in(langBashLike | LangMirBSDKorn | LangZsh) {
-				break
-			}
-			p.rune()
-			return dollSglQuote
-		case '"':
-			if !p.lang.in(langBashLike | LangMirBSDKorn) {
-				break
-			}
-			p.rune()
-			return dollDblQuote
-		case '{':
-			p.rune()
-			return dollBrace
-		case '[':
-			if !p.lang.in(langBashLike) {
-				// latter to not tokenise ${$[@]} as $[
-				break
-			}
-			p.rune()
-			return dollBrack
-		case '(':
-			if p.rune() == '(' {
-				p.rune()
-				return dollDblParen
-			}
-			return dollParen
-		}
-		return dollar
+		return p.dollarToken(false)
 	case '(':
 		if p.rune() == '(' && p.lang.in(langBashLike|LangMirBSDKorn|LangZsh) && p.quote != testExpr {
 			p.rune()
@@ -736,35 +723,95 @@ func (p *Parser) dqToken(r rune) token {
 		// properly handle backslashes in the lexer.
 		return bckQuote
 	case '$':
-		switch p.rune() {
-		case '{':
-			p.rune()
-			return dollBrace
-		case '[':
-			if !p.lang.in(langBashLike) {
-				break
-			}
-			p.rune()
-			return dollBrack
-		case '(':
-			if p.rune() == '(' {
-				p.rune()
-				return dollDblParen
-			}
-			return dollParen
-		}
-		return dollar
+		return p.dollarToken(true)
 	}
 	panic("unreachable")
 }
 
+func (p *Parser) zshDoubleQuoted() bool {
+	return p.lang.in(LangZsh) && !p.zshParam && p.quote == dblQuotes
+}
+
+func (p *Parser) dollarToken(quoted bool) token {
+	// A backslash-LF pair is removed before deciding what the dollar
+	// introduces. Keep p.pos at the original dollar.
+	r := p.rune()
+	continuedDollar := r == escNewl
+	if continuedDollar && !p.zshParam {
+		r = p.skipEscNewl()
+		if p.zshDoubleQuoted() {
+			// Zsh recognizes these openers inside double quotes only
+			// when they immediately follow the dollar.
+			switch r {
+			case '(', '[':
+				return dollar
+			case '{':
+				// Zsh consumes the dollar but keeps the braces as text.
+				p.pos = p.nextPos()
+				if p.quote == dblQuotes {
+					p.advanceLitDquote(r)
+				} else {
+					p.advanceLitOther(r)
+				}
+				return p.tok
+			}
+		}
+	}
+	switch r {
+	case '\'':
+		if !quoted && p.lang.in(langBashLike|LangMirBSDKorn|LangZsh) {
+			p.rune()
+			return dollSglQuote
+		}
+	case '"':
+		if !quoted && p.lang.in(langBashLike|LangMirBSDKorn) {
+			p.rune()
+			return dollDblQuote
+		}
+	case '{':
+		p.rune()
+		// Keep the base's Zsh reading when a continuation follows `${`.
+		// Zsh disambiguation at this boundary is tracked in sh-ast#125.
+		if !p.lang.in(LangZsh) || continuedDollar && !p.zshParam {
+			p.skipEscNewl()
+		}
+		return dollBrace
+	case '[':
+		// Bracket arithmetic in a heredoc body is independent of the
+		// literal spelling of a heredoc delimiter.
+		if p.lang.in(langBashLike|LangZsh) && !p.zshParam && !p.forbidNested &&
+			p.tok != hdoc && p.tok != dashHdoc {
+			p.rune()
+			return dollBrack
+		}
+	case '(':
+		if p.rune() == '(' {
+			p.rune()
+			return dollDblParen
+		}
+		return dollParen
+	}
+	return dollar
+}
+
 func (p *Parser) paramToken(r rune) token {
+	return p.paramTokenJoining(r, true)
+}
+
+func (p *Parser) paramTokenJoining(r rune, joinContinuations bool) token {
+	next := func() rune {
+		r := p.rune()
+		if joinContinuations {
+			r = p.skipEscNewl()
+		}
+		return r
+	}
 	switch r {
 	case '}':
 		p.rune()
 		return rightBrace
 	case ':':
-		switch p.rune() {
+		switch next() {
 		case '+':
 			p.rune()
 			return colPlus
@@ -801,13 +848,13 @@ func (p *Parser) paramToken(r rune) token {
 		p.rune()
 		return assgn
 	case '%':
-		if p.rune() == '%' {
+		if next() == '%' {
 			p.rune()
 			return dblPerc
 		}
 		return perc
 	case '#':
-		if p.rune() == '#' {
+		if next() == '#' {
 			p.rune()
 			return dblHash
 		}
@@ -819,19 +866,19 @@ func (p *Parser) paramToken(r rune) token {
 		p.rune()
 		return rightBrack
 	case '/':
-		if p.rune() == '/' {
+		if next() == '/' {
 			p.rune()
 			return dblSlash
 		}
 		return slash
 	case '^':
-		if p.rune() == '^' {
+		if next() == '^' {
 			p.rune()
 			return dblCaret
 		}
 		return caret
 	case ',':
-		if p.rune() == ',' {
+		if next() == ',' {
 			p.rune()
 			return dblComma
 		}
@@ -1212,7 +1259,10 @@ loop:
 		case '(':
 			break loop
 		case '\\': // escaped byte follows
-			p.rune()
+			if p.rune() == '\\' && p.peek() == '\r' {
+				// A pair of backslashes leaves the following CR literal.
+				p.rune()
+			}
 		case '>', '<':
 			if r == '<' && p.lang.in(LangZsh) && p.zshNumRange() {
 				// Zsh numeric range glob like <-> or <1-100>; consume until '>'.
@@ -1278,7 +1328,13 @@ loop:
 			break loop
 		case '\\': // escaped byte follows
 			p.rune()
-		case escNewl, '`', '$':
+		case '`', '$':
+			if p.forbidNested {
+				// Heredoc delimiters undergo quote removal only.
+				continue
+			}
+			fallthrough
+		case escNewl:
 			tok = _Lit
 			break loop
 		}

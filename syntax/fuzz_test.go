@@ -174,7 +174,7 @@ func FuzzParsePrint(f *testing.F) {
 			Simplify(prog)
 		}
 
-		printer := NewPrinter()
+		printer := NewPrinter(printerVariant(lang))
 		Indent(uint(indent))(printer)
 		BinaryNextLine(binaryNextLine)(printer)
 		SwitchCaseIndent(switchCaseIndent)(printer)
