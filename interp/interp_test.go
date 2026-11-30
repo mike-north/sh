@@ -4686,6 +4686,30 @@ func TestRunnerRun(t *testing.T) {
 	}
 }
 
+func TestHeredocCutShortAtEOF(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"plain", "cat <<'EOF'\nEOF\r\nlast", "EOF\r\nlast"},
+		{"tab-stripping", "cat <<-'EOF'\nEOF\r\n\tlast", "EOF\r\nlast"},
+		{"already ends in newline", "cat <<'EOF'\nEOF\r\nlast\n", "EOF\r\nlast\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := parse(t, nil, tc.src)
+			qt.Assert(t, qt.IsFalse(file.Stmts[0].Redirs[0].ClosePos.IsValid()))
+			var out bytes.Buffer
+			runner, err := interp.New(interp.StdIO(nil, &out, nil), interp.ExecHandlers(testExecHandler))
+			qt.Assert(t, qt.IsNil(err))
+			ctx, cancel := context.WithTimeout(t.Context(), runnerRunTimeout)
+			defer cancel()
+			qt.Assert(t, qt.IsNil(runner.Run(ctx, file)))
+			qt.Check(t, qt.Equals(out.String(), tc.want))
+		})
+	}
+}
+
 func TestRunnerUnsupported(t *testing.T) {
 	t.Parallel()
 
