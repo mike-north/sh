@@ -232,7 +232,7 @@ var fileTests = []fileTestCase{
 		langFile(litStmts("foo", "bar")),
 	),
 	fileTest(
-		[]string{"foo a b", " foo  a  b ", "foo \\\n a b", "foo \\\r\n a b"},
+		[]string{"foo a b", " foo  a  b ", "foo \\\n a b"},
 		langFile(litCall("foo", "a", "b")),
 	),
 	fileTest(
@@ -240,7 +240,7 @@ var fileTests = []fileTestCase{
 		langFile(litWord("foobar")),
 	),
 	fileTest(
-		[]string{"foo", "foo \\\n", "foo \\\r\n"},
+		[]string{"foo", "foo \\\n"},
 		langFile(litWord("foo")),
 	),
 	fileTest(
@@ -430,7 +430,6 @@ var fileTests = []fileTestCase{
 		[]string{
 			"while a; do b; done",
 			"wh\\\nile a; do b; done",
-			"wh\\\r\nile a; do b; done",
 			"while a\ndo\nb\ndone",
 			"while a;\ndo\nb\ndone",
 		},
@@ -1510,11 +1509,7 @@ var fileTests = []fileTestCase{
 		}),
 	),
 	fileTest(
-		[]string{
-			"foo <<'EOF'\nbar\\\nEOF",
-			"foo <<'EOF'\nbar\\\r\nEOF",
-			"foo <<'EOF'\nbar\\\r\nEOF\r\n",
-		},
+		[]string{"foo <<'EOF'\nbar\\\nEOF"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
@@ -2149,7 +2144,7 @@ var fileTests = []fileTestCase{
 		langFile(dblQuoted(lit("foo"), lit("bar"))),
 	),
 	fileTest(
-		[]string{"'foo\\\nbar'", "'foo\\\r\nbar'"},
+		[]string{"'foo\\\nbar'"},
 		langFile(sglQuoted("foo\\\nbar")),
 	),
 	fileTest(
@@ -2168,7 +2163,7 @@ var fileTests = []fileTestCase{
 		langSkip(LangZsh),
 	),
 	fileTest(
-		[]string{`foo"bar"`, "fo\\\no\"bar\"", "fo\\\r\no\"bar\""},
+		[]string{`foo"bar"`, "fo\\\no\"bar\""},
 		langFile(word(lit("foo"), dblQuoted(lit("bar")))),
 	),
 	fileTest(
@@ -2437,7 +2432,7 @@ var fileTests = []fileTestCase{
 		)),
 	),
 	fileTest(
-		[]string{"$à", "$\\\nà", "$\\\r\nà"},
+		[]string{"$à", "$\\\nà"},
 		langFile(word(lit("$"), lit("à"))),
 	),
 	fileTest(
@@ -3420,7 +3415,6 @@ var fileTests = []fileTestCase{
 			"$((3 % 7))",
 			"$((3\n% 7))",
 			"$((3\\\n % 7))",
-			"$((3\\\r\n % 7))",
 		},
 		langFile(arithmExp(&BinaryArithm{
 			Op: Rem,
@@ -3724,7 +3718,7 @@ var fileTests = []fileTestCase{
 		langFile(word(lit("foo"), lit("$"))),
 	),
 	fileTest(
-		[]string{"foo$", "foo$\\\n", "foo$\\\r\n"},
+		[]string{"foo$", "foo$\\\n"},
 		langFile(word(lit("foo"), lit("$"))),
 	),
 	fileTest(
@@ -5510,6 +5504,87 @@ var fileTests = []fileTestCase{
 				Word: word(lit("%N")),
 			},
 		}, LangZsh),
+	),
+	// Backslash-CRLF cases from mvdan/sh#795 and regressions for sh-ast#121.
+	fileTest(
+		[]string{"foo \\\r\n a b"},
+		langFile(litCall("foo", "a", "b")),
+		printsAs("foo \\\n\ta b"),
+	),
+	fileTest(
+		[]string{"foo \\\r\n"},
+		langFile(litWord("foo")),
+		printsAs("foo"),
+	),
+	fileTest(
+		[]string{"wh\\\r\nile a; do b; done"},
+		langFile(&WhileClause{Cond: litStmts("a"), Do: litStmts("b")}),
+		flipConfirm2(langResolvedVariants),
+		printsAs("while\n\ta\ndo b; done"),
+	),
+	fileTest(
+		[]string{"foo <<'EOF'\nbar\\\r\nEOF", "foo <<'EOF'\nbar\\\r\nEOF\r\n"},
+		langFile(&Stmt{
+			Cmd: litCall("foo"),
+			Redirs: []*Redirect{{
+				Op:   Hdoc,
+				Word: word(sglQuoted("EOF")),
+				Hdoc: litWord("bar\\\n"),
+			}},
+		}),
+		printsAs("foo <<'EOF'\nbar\\\nEOF"),
+	),
+	fileTest(
+		[]string{"'foo\\\r\nbar'"},
+		langFile(sglQuoted("foo\\\nbar")),
+		printsAs("'foo\\\nbar'"),
+	),
+	fileTest(
+		[]string{"fo\\\r\no\"bar\""},
+		langFile(word(lit("foo"), dblQuoted(lit("bar")))),
+		printsAs(`foo"bar"`),
+	),
+	fileTest(
+		[]string{"$\\\r\nà"},
+		langFile(word(lit("$"), lit("à"))),
+		printsAs("$à"),
+	),
+	fileTest(
+		[]string{"$((3\\\r\n % 7))"},
+		langFile(arithmExp(&BinaryArithm{Op: Rem, X: litWord("3"), Y: litWord("7")})),
+		printsAs("$((3 % 7))"),
+	),
+	fileTest(
+		[]string{"foo$\\\r\n"},
+		langFile(word(lit("foo"), lit("$"))),
+		printsAs("foo$"),
+	),
+	fileTest(
+		[]string{"printf '%s|' a\\\r\nb"},
+		langFile(call(litWord("printf"), word(sglQuoted("%s|")), litWord("ab"))),
+		printsAs("printf '%s|' ab"),
+	),
+	fileTest(
+		[]string{"printf '%s|' \"x\\\r\ny\""},
+		langFile(call(litWord("printf"), word(sglQuoted("%s|")), word(dblQuoted(lit("x"), lit("y"))))),
+		printsAs("printf '%s|' \"x\\\ny\""),
+	),
+	fileTest(
+		[]string{"cat <<EOF\nx\\\r\ny\nEOF"},
+		langFile(&Stmt{
+			Cmd: litCall("cat"),
+			Redirs: []*Redirect{{
+				Op:   Hdoc,
+				Word: litWord("EOF"),
+				Hdoc: word(lit("x"), lit("y\n")),
+			}},
+		}),
+		printsAs("cat <<EOF\nx\\\ny\nEOF"),
+	),
+	fileTest(
+		[]string{"`printf '%s|' a\\\r\nb`"},
+		langFile(cmdSubst(stmt(call(litWord("printf"), word(sglQuoted("%s|")), litWord("ab"))))),
+		printsAs("$(printf '%s|' ab)"),
 	),
 }
 
