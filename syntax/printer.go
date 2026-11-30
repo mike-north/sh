@@ -1065,6 +1065,17 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		} else {
 			p.wantSpace = spaceNotRequired
 		}
+		if cs.Backquotes && len(cs.Stmts) > 0 && cs.Right.IsValid() {
+			// Place the command where it will be once its missing closer
+			// has been printed, even if it originally followed the backquote.
+			for node := range Preorder(cs.Stmts[len(cs.Stmts)-1]) {
+				if r, ok := node.(*Redirect); ok && r.Hdoc != nil &&
+					!r.ClosePos.IsValid() && r.Hdoc.End() == cs.Right {
+					p.wantNewline = true
+					break
+				}
+			}
+		}
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
 		p.closingParen(cs.Stmts, cs.Last, cs.Left, cs.Right)
 	}
