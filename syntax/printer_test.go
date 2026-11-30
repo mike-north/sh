@@ -89,6 +89,8 @@ var printTests = []printCase{
 	samePrint("a=$(b) # inline"),
 	samePrint("foo # inline\n# after"),
 	samePrint("$(a) $(b)"),
+	{"echo $\\\n$ \"$\\\n?\" $\\\n{x}", "echo $$ \"$?\" ${x}"},
+	{"echo $\\\n'a' $\\\n\"q\" \"$\\\n'a'\" \"$\\\n\"q\"\"", "echo $'a' $\"q\" \"$'a'\" \"$\"q\"\""},
 	{"if a\nthen\n\tb\nfi", "if a; then\n\tb\nfi"},
 	samePrint("if a; then\n\tb\nelse\n\tc\nfi"),
 	{"if a; then b\nelse c\nfi", "if a; then\n\tb\nelse\n\tc\nfi"},

@@ -91,6 +91,57 @@ func TestPartlyQuotedHeredocInBackquotes(t *testing.T) {
 	}
 }
 
+func TestDollarContinuation(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []LangVariant{LangBash, LangPOSIX} {
+		for _, suffix := range []string{"$", "?", "#", "@", "*", "!", "-", "0", "{x}", "(cmd)", "((1+2))", "'a'", "\"q\"", "[1+2]", "x"} {
+			for _, quote := range []string{"", `"`} {
+				t.Run(fmt.Sprintf("%s/%q", lang, quote+"$"+suffix+quote), func(t *testing.T) {
+					t.Parallel()
+					continuation := "\\\n"
+					if suffix == "x" {
+						continuation += "\\\n"
+					}
+					prefix := "echo " + quote
+					src := prefix + "$" + continuation + suffix + quote + " tail"
+					parser := NewParser(Variant(lang))
+					file, err := parser.Parse(newStrictReader(src), "")
+					if quote == "" && strings.HasPrefix(suffix, "(") {
+						qt.Assert(t, qt.IsNotNil(err))
+						return
+					}
+					qt.Assert(t, qt.IsNil(err))
+					parts := file.Stmts[0].Cmd.(*CallExpr).Args[1].Parts
+					want := []WordPart{lit("$"), lit(suffix)}
+					switch {
+					case suffix == "0" || suffix == "x":
+						want = []WordPart{litParamExp(suffix)}
+					case quote == "" && suffix == "'a'":
+						want[1] = sglQuoted("a")
+					case quote == "" && suffix == "\"q\"":
+						want[1] = dblQuoted(lit("q"))
+					}
+					if quote != "" {
+						parts = parts[0].(*DblQuoted).Parts
+						if suffix == "\"q\"" {
+							want = want[:1]
+						}
+					}
+					qt.Assert(t, qt.CmpEquals(parts, want, cmpOpt))
+
+					if pe, ok := parts[0].(*ParamExp); ok {
+						start := uint(len(prefix))
+						end := start + 1 + uint(len(continuation)+len(suffix))
+						qt.Check(t, qt.Equals(pe.Pos(), NewPos(start, 1, start+1)))
+						qt.Check(t, qt.Equals(pe.End(), NewPos(end, uint(len(continuation)/2+1), 2)))
+						qt.Check(t, qt.Equals(pe.Param.Pos(), NewPos(start+2, 1, start+2)))
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestParseFiles(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
