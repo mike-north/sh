@@ -149,6 +149,10 @@ func TestTabStrippingCloserAfterIndentedContinuation(t *testing.T) {
 			t.Parallel()
 			parser := NewParser(Variant(lang))
 			f, err := parser.Parse(strings.NewReader(src), "")
+			if lang == LangPOSIX {
+				qt.Check(t, qt.ErrorMatches(err, ".*unclosed here-document.*"))
+				return
+			}
 			qt.Assert(t, qt.IsNil(err))
 			qt.Assert(t, qt.HasLen(f.Stmts, 2))
 			qt.Check(t, qt.Equals(f.Stmts[0].Redirs[0].ClosePos, NewPos(15, 3, 2)))

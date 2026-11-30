@@ -1356,7 +1356,10 @@ func (p *Parser) advanceLitHdoc(r rune) {
 		}
 		switch r {
 		case escNewl, '$':
-			p.hdocContinuation = r == escNewl && joinTabs && matchLine && lStart == len(p.litBs)
+			// Dash joins an empty continuation at the start of the
+			// physical line, but leaves an indented one in the body.
+			p.hdocContinuation = r == escNewl && joinTabs && p.lang != LangPOSIX &&
+				matchLine && lStart == len(p.litBs)
 			p.val = p.endLit()
 			return
 		case '\\': // escaped byte follows
