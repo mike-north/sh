@@ -8,10 +8,11 @@
 - **syntax**
   - Add `Redirect.ClosePos` to report the position of a heredoc closing word
   - Add `PrinterVariant` to select the shell dialect for formatting heredoc delimiters
-  - Match heredoc delimiters on complete logical lines, including inside backquotes and after empty continuations in `<<-` bodies
-  - Decode ANSI-C escapes in heredoc delimiters, including Unicode escapes as UTF-8, and report unsupported delimiters
+  - Match heredoc delimiters on complete logical lines, including inside backquotes and after indented empty continuations in Bash and mksh `<<-` bodies
+  - Decode ANSI-C escapes in heredoc delimiters, including Unicode escapes as UTF-8, and apply Bash quoting-byte restrictions only in Bash and Bats
   - Preserve heredoc delimiter words during simplification and derive closing lines from the printed openers using the shell dialect
   - Preserve vertical tabs and form feeds when printing quoted words and heredocs, and carriage returns in quoted data
+  - Preserve dash heredoc output when indenting bodies with chained continuations
   - Preserve the final body bytes of POSIX and Zsh heredocs cut short at EOF
   - Keep a backslash at the end of a quoted closing word out of the next queued heredoc
 - **interp**
