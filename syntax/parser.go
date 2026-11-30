@@ -10,7 +10,6 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // ParserOption is a function which can be passed to NewParser
@@ -1512,7 +1511,9 @@ func (p *Parser) paramExp() *ParamExp {
 		Dollar: p.pos,
 		Short:  p.tok == dollar,
 	}
-	zshOpeningContinuation := !pe.Short && p.lang.in(LangZsh) && p.r == escNewl
+	zsh := p.lang.in(LangZsh)
+	// Zsh prefix continuations retain the base grammar (sh-ast#125).
+	zshPrefixContinuation := !pe.Short && zsh && p.r == escNewl
 	if !pe.Short && p.r == '(' {
 		p.checkLang(pe.Pos(), LangZsh, `parameter expansion flags`)
 		// For now, for simplicity, we parse flags as just a literal.
@@ -1529,14 +1530,13 @@ func (p *Parser) paramExp() *ParamExp {
 			p.matchingErr(lparen, leftParen, rightParen)
 		}
 		pe.Flags = p.lit(p.pos, p.val)
-		p.rune()
-		p.skipEscNewl()
+		zshPrefixContinuation = p.rune() == escNewl
 	}
 	// Zsh-only prefixes that change how the parameter is expanded.
 	// They may appear in any combination, like ${=^name}.
 	// Doubling the rune (${==a}, ${~~a}, ${^^a}) forces the option off.
 zshPrefixLoop:
-	for p.lang.in(LangZsh) {
+	for zsh {
 		var field *OptState
 		switch p.r {
 		case '=':
@@ -1568,10 +1568,18 @@ zshPrefixLoop:
 			pos := p.nextPos()
 			p.rune()
 			var second Pos
-			if p.skipEscNewl() == r {
+			if r != '^' {
+				p.skipEscNewl()
+			}
+			if p.r == r {
 				state, second = OptOff, p.nextPos()
 				p.rune()
-				p.skipEscNewl()
+				if r != '^' {
+					p.skipEscNewl()
+				}
+			}
+			if r == '^' && p.r == escNewl {
+				zshPrefixContinuation = true
 			}
 			if p.r == '}' || p.r == runeEOF {
 				// With no parameter, '=' is an assignment operator
@@ -1606,11 +1614,12 @@ zshPrefixLoop:
 				pe.Length = p.shortParamNameStart()
 				break
 			}
-			continuedHash := p.rune() == escNewl
-			r := p.skipEscNewl()
-			if continuedHash && p.lang.in(LangZsh) && p.zshHashPatternStart(r) {
-				return p.paramExpWithOp(pe, old, lengthPos, hash)
+			if p.rune() == escNewl && zsh {
+				pe.Param = p.lit(lengthPos, "#")
+				zshPrefixContinuation = true
+				break
 			}
+			r := p.skipEscNewl()
 			if r != '#' {
 				pe.Length = longParamNameStart(r)
 				if !pe.Length {
@@ -1620,16 +1629,20 @@ zshPrefixLoop:
 			}
 
 			hashPos := p.nextPos()
-			p.rune()
+			if p.rune() == escNewl && zsh {
+				pe.Length = true
+				pe.Param = p.lit(hashPos, "#")
+				zshPrefixContinuation = true
+				break
+			}
 			if r := p.skipEscNewl(); r == '}' || r == runeEOF {
 				// ${##} is the length of the argument count.
 				pe.Length = true
 				pe.Param = p.singleRuneLit(hashPos, "#")
 				break
 			}
-			if p.lang.in(LangZsh) {
-				// Zsh permits an omitted parameter before ##. This also
-				// reads a continuation the base printer put after ##.
+			if zsh {
+				// Zsh permits an omitted parameter before compact ##.
 				return p.paramExpWithOp(pe, old, lengthPos, dblHash)
 			}
 			// The first hash is the special parameter; the next one
@@ -1649,8 +1662,12 @@ zshPrefixLoop:
 				break
 			}
 			pos := p.nextPos()
-			op := p.paramToken(p.r)
-			if op == dblPerc || !longParamNameStart(p.skipEscNewl()) {
+			join := !zsh || p.r == '+'
+			op := p.paramTokenJoining(p.r, join)
+			if join {
+				p.skipEscNewl()
+			}
+			if op == dblPerc || !longParamNameStart(p.r) {
 				if !p.lang.in(LangZsh) {
 					p.posErr(pos, "invalid parameter name")
 					return p.paramExpEnd(pe, old)
@@ -1715,7 +1732,9 @@ zshPrefixLoop:
 	}
 	// Index expressions like ${foo[1]}. Note that expansion suffixes can be combined,
 	// like ${foo[@]//replace/with}.
-	p.skipEscNewl()
+	if !zshPrefixContinuation {
+		p.skipEscNewl()
+	}
 	if p.r == '[' {
 		p.checkLang(p.nextPos(), langBashLike|LangMirBSDKorn|LangZsh, "arrays")
 		// In zsh some of these like ${@[-1]} or ${*[1,3]} work,
@@ -1729,14 +1748,14 @@ zshPrefixLoop:
 	}
 	tokRune := p.r
 	p.pos = p.nextPos()
-	p.tok = p.paramTokenJoining(p.r, !zshOpeningContinuation)
+	p.tok = p.paramTokenJoining(p.r, !zshPrefixContinuation)
 	if p.tok == rightBrace {
 		pe.Rbrace = p.pos
 		p.quote = old
 		p.next()
 		return pe
 	}
-	if !zshOpeningContinuation {
+	if !zshPrefixContinuation {
 		p.skipEscNewl()
 	}
 	if p.tok != _EOF && (pe.Length || pe.Width || pe.IsSet) {
@@ -1835,25 +1854,6 @@ zshPrefixLoop:
 		}
 	}
 	return p.paramExpEnd(pe, old)
-}
-
-// zshHashPatternStart recognizes pattern words where the base printer can
-// move an opening continuation after a single hash. A compound word is
-// ambiguous with a nested or special parameter used as a length operand.
-func (p *Parser) zshHashPatternStart(r rune) bool {
-	switch r {
-	case '$':
-		next := p.peek()
-		return next == '(' || next == '{'
-	case '*':
-		switch p.peek() {
-		case '}', '[', '\\', utf8.RuneSelf:
-			return false
-		default:
-			return true
-		}
-	}
-	return false
 }
 
 func (p *Parser) paramExpWithOp(pe *ParamExp, old quoteState, pos Pos, op token) *ParamExp {

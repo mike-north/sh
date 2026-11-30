@@ -17,7 +17,7 @@ import (
 	"mvdan.cc/sh/v3/syntax/typedjson"
 )
 
-func TestZshParameterOpeningContinuation(t *testing.T) {
+func TestZshParameterPrefixContinuation(t *testing.T) {
 	t.Parallel()
 	// Digests cover the complete typed AST, including byte positions.
 	// The first format pass uses the bytes recorded from a119ecd1.
@@ -25,6 +25,8 @@ func TestZshParameterOpeningContinuation(t *testing.T) {
 	qt.Assert(t, qt.IsNil(err))
 	var fixtures []struct {
 		Name, Source, SHA256, Printed, Error string
+		BracketPrint, ReparseError           string
+		ReparsePass                          int
 		Shell                                struct {
 			Out, Stderr string
 			Exit        int
@@ -32,51 +34,56 @@ func TestZshParameterOpeningContinuation(t *testing.T) {
 	}
 	qt.Assert(t, qt.IsNil(json.Unmarshal(data, &fixtures)))
 	for _, fixture := range fixtures {
-		if strings.HasPrefix(fixture.Name, "after-") || fixture.Name == "round11-bracket-arithmetic" {
-			continue
-		}
 		t.Run(fixture.Name, func(t *testing.T) {
 			parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
 			printer := syntax.NewPrinter()
 			sources := []string{fixture.Source}
-			file, err := parser.Parse(iotest.OneByteReader(strings.NewReader(fixture.Source)), "<standard input>")
-			// Pin the current percent reparse error and the accepted
-			// wildcard form before restoring the base's prefix rules.
-			switch fixture.Name {
-			case "round11-leading-percent":
-				qt.Assert(t, qt.IsNil(err))
-				var printed strings.Builder
-				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
-				qt.Check(t, qt.Equals(printed.String(), fixture.Printed))
-				_, err := parser.Parse(strings.NewReader(printed.String()), "")
-				qt.Check(t, qt.ErrorMatches(err, ".*is a mksh feature.*"))
-				return
-			case "round11-invalid-split-hash":
-				qt.Check(t, qt.IsNil(err))
-				return
-			}
-			if fixture.Error != "" && strings.Contains(fixture.Source, "${\\\n") {
-				qt.Assert(t, qt.IsNotNil(err))
-				qt.Check(t, qt.Equals(err.Error(), fixture.Error))
-			} else {
-				qt.Assert(t, qt.IsNil(err))
-				var printed strings.Builder
-				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
-				// The base rejects some compact forms that Zsh accepts.
-				// The shell still checks every pass for those forms.
-				if fixture.Error == "" {
-					var tree bytes.Buffer
-					file.Name = "" // shfmt -tojson on stdin omits the file name.
-					qt.Assert(t, qt.IsNil(typedjson.Encode(&tree, file)))
-					digest := sha256.Sum256(bytes.TrimSpace(tree.Bytes()))
-					qt.Check(t, qt.Equals(fmt.Sprintf("%x", digest), fixture.SHA256))
-					qt.Check(t, qt.Equals(printed.String(), fixture.Printed))
+			for pass := 1; pass <= 3; pass++ {
+				src := sources[pass-1]
+				msg := qt.Commentf("format %d: %q", pass, src)
+				file, err := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "<standard input>")
+				baseRejects := pass == 1 && fixture.Error != "" && !strings.HasPrefix(fixture.Name, "hash-compact-")
+				if baseRejects {
+					qt.Assert(t, qt.IsNotNil(err), msg)
+					qt.Check(t, qt.Equals(err.Error(), fixture.Error), msg)
+					break
 				}
-				sources = append(sources, printed.String())
-				file, err = parser.Parse(strings.NewReader(printed.String()), "<standard input>")
-				qt.Assert(t, qt.IsNil(err))
-				printed.Reset()
-				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
+				if pass == fixture.ReparsePass {
+					// The base's first print can move a continuation after
+					// a hash, where its parser rejects it on the next pass.
+					qt.Assert(t, qt.IsNotNil(err), msg)
+					qt.Check(t, qt.Equals(err.Error(), fixture.ReparseError), msg)
+					break
+				}
+				qt.Assert(t, qt.IsNil(err), msg)
+				var printed strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)), msg)
+				if pass == 1 {
+					switch {
+					case fixture.BracketPrint != "":
+						// Zsh evaluates bracket arithmetic here. Keep the
+						// fork's arithmetic AST and its spelling for it.
+						count := 0
+						syntax.Walk(file, func(n syntax.Node) bool {
+							if exp, ok := n.(*syntax.ArithmExp); ok && exp.Bracket {
+								count++
+							}
+							return true
+						})
+						qt.Check(t, qt.Equals(count, 1), msg)
+						qt.Check(t, qt.Equals(printed.String(), fixture.BracketPrint), msg)
+					case fixture.Error == "":
+						var tree bytes.Buffer
+						file.Name = "" // shfmt -tojson on stdin omits the file name.
+						qt.Assert(t, qt.IsNil(typedjson.Encode(&tree, file)), msg)
+						digest := sha256.Sum256(bytes.TrimSpace(tree.Bytes()))
+						qt.Check(t, qt.Equals(fmt.Sprintf("%x", digest), fixture.SHA256), msg)
+						qt.Check(t, qt.Equals(printed.String(), fixture.Printed), msg)
+					}
+				}
+				if pass == 3 {
+					qt.Check(t, qt.Equals(printed.String(), src), msg)
+				}
 				sources = append(sources, printed.String())
 			}
 			t.Run("shell", func(t *testing.T) {

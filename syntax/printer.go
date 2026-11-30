@@ -865,10 +865,11 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		p.minify = saved
 	}
 	p.wroteIndex(pe.Index)
-	// An omitted Zsh parameter uses the base's operand layout. For a
-	// name after an opening continuation, ValuePos still points at that
-	// first line's LF, before the name itself.
-	baseLayout := pe.Param == nil && pe.NestedParam == nil ||
+	// Zsh flags and caret options retain the base's operand layout.
+	// For a name after an opening continuation, the name's position
+	// points at the first line's LF.
+	baseLayout := pe.Flags != nil || pe.RcExpand != 0 ||
+		pe.Param == nil && pe.NestedParam == nil ||
 		pe.Param != nil && pe.Param.Pos().Offset() == pe.Dollar.Offset()+3 &&
 			pe.Param.Pos().Line() == pe.Dollar.Line() &&
 			pe.Param.Pos().Col() == pe.Dollar.Col()+2 &&

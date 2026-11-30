@@ -801,5 +801,69 @@
     },
     "SHA256": "4dffa47f3e3b01f20405a40e571c3b75f4af2ee650b4c0d9e1895e0a2e0ff5df",
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)x:\\\n0:2}\"\n"
+  },
+  {
+    "Name": "after-percent-name",
+    "Source": "set -- 1 2; x=abc; printf '<%s>\\n' \"${%\\\nfoo}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "cdaecce6e26b7c988a62aab10871553b68e6f7411eb99bc4e72a8d95fc7610a1",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${%\\\nfoo}\"\n"
+  },
+  {
+    "Name": "after-double-hash-bare",
+    "Source": "set -- 1 2; x=abc; printf '<%s>\\n' \"${##\\\n}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:41: cannot combine multiple parameter expansion operators"
+  },
+  {
+    "Name": "after-first-hash-bare",
+    "Source": "set -- 1 2; x=abc; printf '<%s>\\n' \"${#\\\n#}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<1>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "after-hash-case-operator",
+    "Source": "set -- 1 2; x=abc; printf '<%s>\\n' \"${#\\\n,,}\"\n",
+    "Shell": {
+      "Exit": 1,
+      "Out": "",
+      "Stderr": "zsh: bad substitution\n"
+    },
+    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "after-flag-and-hash",
+    "Source": "set -- 1 2; x=abc; printf '<%s>\\n' \"${(u)#\\\nx}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<3>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:43: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "after-upper-flag",
+    "Source": "set -- 1 2; x=abc; printf '<%s>\\n' \"${(u)\\\n#x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<3>\n",
+      "Stderr": ""
+    },
+    "SHA256": "ec98c09b947fe9e326bc33c480cf90e073be1cc56b64ffd08fab3cb4b9ae71f9",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(u)#\\\nx}\"\n",
+    "ReparseError": "<standard input>:3:24: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
   }
 ]

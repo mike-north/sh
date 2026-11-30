@@ -56,18 +56,16 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"quoted brace operand", "x=ok; " + printf + "\"${x:+$\\\n{x}}\"\n", "<ok>\n", langResolvedVariants, "<{x}>\n"},
 		{"unquoted substitution operand", "x=ok; " + printf + "${x:+$\\\n(printf fine)}\n", "<fine>\n", langResolvedVariants, ""},
 		{"split slice", "x=ok; if :; then\n    " + printf + "\"$\\\n{x:0:2}\"\nfi\n", "<ok>\n", langResolvedVariants &^ LangPOSIX, "<{x:0:2}>\n"},
-		{"split length prefix", "x=abc; " + printf + "\"${#\\\nx}\"\n", "<3>\n", langResolvedVariants, ""},
-		{"continued argument count", "set -- 1 2; " + printf + "\"${#\\\n}\"\n", "<2>\n", langResolvedVariants, ""},
+		{"split length prefix", "x=abc; " + printf + "\"${#\\\nx}\"\n", "<3>\n", langResolvedVariants &^ LangZsh, ""},
+		{"continued argument count", "set -- 1 2; " + printf + "\"${#\\\n}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued hash with default", "set -- 1 2; " + printf + "\"${#\\\n-fallback}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
-		{"continued special length", continuedSpecialLength, "<1>\n", langResolvedVariants, ""},
+		{"continued special length", continuedSpecialLength, "<1>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued count with question operator", "set -- one two; " + printf + "\"${#\\\n?\\\nerror}\"\n", "<2>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued background default", printf + "\"${!\\\n-A}\"\n", "<A>\n", langResolvedVariants, "<0>\n"},
 		{"continued background default operand", printf + "\"${!\\\n-\\\nA}\"\n", "<A>\n", langResolvedVariants, "<0>\n"},
-		{"Zsh continued double hash", "set -- 1 2; " + printf + "\"${\\\n##X}\"\n", "<2>\n", LangZsh, ""},
 		{"continued width", "foo=x; " + printf + "\"${%\\\nfoo}\"\n", "<1>\n", LangMirBSDKorn, ""},
 		{"continued existence", "foo=x; " + printf + "\"${+\\\nfoo}\"\n", "<1>\n", LangZsh, ""},
 		{"continued Zsh option", "x=ab; " + printf + "\"${=\\\n=x}\"\n", "<ab>\n", LangZsh, ""},
-		{"continued Zsh flags and length", "x=ab; " + printf + "\"${(u)\\\n#x}\"\n", "<2>\n", LangZsh, ""},
 		{"continued name list", "foo=x; " + printf + "\"${!foo@\\\n}\"\n", "<foo>\n", langBashLike, ""},
 		{"special parameter end", "false\n" + printf + "\"${?\\\n}\"\n", "<1>\n", langResolvedVariants, ""},
 		{"CR after backslash pair", printf + "a\\\\\r\necho next\n", "<a\\\r>\nnext\n", langResolvedVariants, ""},
@@ -109,12 +107,6 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 						"continued command at configured nesting limit", "continued command with long assignment":
 						_, command := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
-					case "Zsh continued double hash":
-						part := file.Stmts[1].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
-						qt.Check(t, qt.IsNil(part.Param))
-						qt.Assert(t, qt.IsNotNil(part.Exp))
-						qt.Check(t, qt.Equals(part.Exp.Op, RemLargePrefix))
-						qt.Check(t, qt.Equals(part.Exp.Word.Lit(), "X"))
 					case "special parameter end":
 						param := file.Stmts[1].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
 						qt.Check(t, qt.Equals(param.Param.End(), posAddCol(param.Param.Pos(), 1)))
@@ -400,7 +392,7 @@ const continuedSpecialLength = "set -- one two; false; printf '<%s>\\n' \"${#\\\
 
 func TestContinuedSpecialLength(t *testing.T) {
 	t.Parallel()
-	for lang := range langResolvedVariants.bits() {
+	for lang := range (langResolvedVariants &^ LangZsh).bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang))
 			compact := strings.ReplaceAll(continuedSpecialLength, "\\\n", "")
@@ -512,13 +504,14 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 				compact := source(tc.compact)
 				want, wantErr := p.Parse(newStrictReader(compact), "")
 				qt.Assert(t, qt.Equals(wantErr == nil, lang.in(tc.langs)), qt.Commentf("%v", wantErr))
-				start := 0
-				if lang == LangZsh {
-					// An opening continuation follows the base's grammar.
-					start = 1
-				}
-				for i := start; i <= len(tc.compact); i++ {
+				for i := 0; i <= len(tc.compact); i++ {
 					src := source(tc.compact[:i] + "\\\n" + tc.compact[i:])
+					if lang == LangZsh && (i == 0 || strings.HasSuffix(tc.compact[:i], "#") ||
+						strings.HasSuffix(tc.compact[:i], "%") || strings.HasSuffix(tc.compact[:i], "^") ||
+						strings.HasSuffix(tc.compact[:i], ")")) {
+						// The Zsh prefix fixtures cover the base grammar here.
+						continue
+					}
 					got, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
 					msg := qt.Commentf("input: %q", src)
 					qt.Assert(t, qt.CmpEquals(err, wantErr, cmpOpt), msg)
