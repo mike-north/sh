@@ -74,15 +74,16 @@ func TestPrintTabOnlyHeredocCloserAtEOF(t *testing.T) {
 	printer := NewPrinter()
 	f, err := parser.Parse(strings.NewReader(src), "")
 	qt.Assert(t, qt.IsNil(err))
-	qt.Check(t, qt.IsFalse(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
+	closer := f.Stmts[0].Redirs[0].ClosePos
+	qt.Check(t, qt.Equals(closer, NewPos(uint(len(src)), 3, 2)))
 
 	var first, second strings.Builder
 	qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
-	qt.Check(t, qt.Equals(first.String(), "cat <<-''\n\t\r\n\n\n"))
+	qt.Check(t, qt.Equals(first.String(), "cat <<-''\n\t\r\n\n"))
 	f, err = parser.Parse(strings.NewReader(first.String()), "")
 	qt.Assert(t, qt.IsNil(err))
 	qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
-	qt.Check(t, qt.Equals(second.String(), "cat <<-''\n\t\r\n\n"))
+	qt.Check(t, qt.Equals(second.String(), first.String()))
 }
 
 func TestPrintFiles(t *testing.T) {

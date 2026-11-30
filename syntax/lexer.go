@@ -1409,7 +1409,7 @@ func (p *Parser) quotedHdocWord(crlf, unicode bool) (body *Word, allowUnclosed b
 			r = p.rune()
 		}
 		lStart := len(p.litBs)
-		if r != escNewl {
+		if r != escNewl && r != runeEOF {
 			lStart -= p.w
 			if r == '\n' && p.crlf {
 				lStart--
