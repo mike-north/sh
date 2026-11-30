@@ -146,6 +146,41 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 	}
 }
 
+// Keep these cases separate from the shell round trips. The compact
+// parser intentionally keeps its original arithmetic-only behavior.
+func TestCompactArithmeticCompatibility(t *testing.T) {
+	t.Parallel()
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			parser := NewParser(Variant(lang), KeepComments(true))
+			for _, src := range []string{
+				"printf '<%s>\\n' \"$((\nprintf first); printf second)\"",
+				"printf '<%s>\\n' $((printf one # ' ))\n); printf two)",
+			} {
+				_, err := parser.Parse(newStrictReader(src), "")
+				// The current lookahead accepts these as command substitutions
+				// outside POSIX mode, even when the shell diagnoses an error.
+				qt.Check(t, qt.Equals(err != nil, lang == LangPOSIX))
+			}
+		})
+	}
+}
+
+func TestContinuedPartlyQuotedBracketDelimiter(t *testing.T) {
+	t.Parallel()
+	for lang := range langBashLike.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			for _, word := range []string{"$[1]", "$\\\n[1]"} {
+				src := "cat <<''" + word + "\nbody\n$[1]\n"
+				_, err := NewParser(Variant(lang)).Parse(newStrictReader(src), "")
+				// Bash accepts both spellings and prints body.
+				qt.Assert(t, qt.IsNotNil(err))
+				qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "expansions not allowed")))
+			}
+		})
+	}
+}
+
 func TestSplitArithmeticParseErrors(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
