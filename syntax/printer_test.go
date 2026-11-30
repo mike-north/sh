@@ -67,6 +67,24 @@ func TestPrintHeredocDialect(t *testing.T) {
 	}
 }
 
+func TestPrintTabOnlyHeredocCloserAtEOF(t *testing.T) {
+	t.Parallel()
+	const src = "cat <<-''\n\r\n\t"
+	parser := NewParser()
+	printer := NewPrinter()
+	f, err := parser.Parse(strings.NewReader(src), "")
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.IsFalse(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
+
+	var first, second strings.Builder
+	qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+	qt.Check(t, qt.Equals(first.String(), "cat <<-''\n\t\r\n\n\n"))
+	f, err = parser.Parse(strings.NewReader(first.String()), "")
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+	qt.Check(t, qt.Equals(second.String(), "cat <<-''\n\t\r\n\n"))
+}
+
 func TestPrintFiles(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
