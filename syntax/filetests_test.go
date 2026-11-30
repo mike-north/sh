@@ -5506,6 +5506,13 @@ var fileTests = []fileTestCase{
 			},
 		}, LangZsh),
 	),
+	fileTest(
+		[]string{"<<\"$bar\"\n$bar"},
+		langFile(&Stmt{Redirs: []*Redirect{{
+			Op:   Hdoc,
+			Word: word(dblQuoted(lit("$bar"))),
+		}}}),
+	),
 	// Backslash-CRLF cases from mvdan/sh#795 and regressions for sh-ast#121.
 	fileTest(
 		[]string{"foo \\\r\n a b"},

@@ -334,10 +334,6 @@ func (p *Parser) followArithm(ftok token, fpos Pos) ArithmExpr {
 	return x
 }
 
-func (p *Parser) peekArithmEnd() bool {
-	return p.tok == rightParen && p.r == ')'
-}
-
 func (p *Parser) arithmMatchingErr(pos Pos, left, right token) {
 	switch p.tok {
 	case _Lit, _LitWord:
@@ -364,16 +360,20 @@ func (p *Parser) matchedArithm(lpos Pos, left, right token) {
 	}
 }
 
-func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) Pos {
-	if !p.peekArithmEnd() {
+func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) (right, end Pos) {
+	if ltok == dollDblParen && p.tok == rightParen && p.r == escNewl && !p.lang.in(LangZsh) {
+		p.skipEscNewl()
+		end = posAddCol(p.nextPos(), 1)
+	}
+	if p.tok != rightParen || p.r != ')' {
 		if p.recoverError() {
-			return recoveredPos
+			return recoveredPos, Pos{}
 		}
 		p.arithmMatchingErr(lpos, ltok, dblRightParen)
 	}
+	right = p.pos
 	p.rune()
 	p.postNested(old)
-	pos := p.pos
 	p.next()
-	return pos
+	return right, end
 }

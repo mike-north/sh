@@ -642,18 +642,26 @@ func (p *Printer) flushComments() {
 		// don't go back one line, which may happen in some edge cases
 		p.advanceLine(cline)
 		p.w.WriteByte('#')
-		p.writeLit(strings.TrimRightFunc(c.Text, unicode.IsSpace))
+		p.writeLit(trimCommentText(c.Text))
 		p.wantNewline = true
 		p.mustNewline = true
 	}
 	p.pendingComments = nil
 }
 
+func trimCommentText(s string) string {
+	// Removing the CR would leave a backslash immediately before LF.
+	if strings.HasSuffix(s, "\\\r") {
+		return s
+	}
+	return strings.TrimRightFunc(s, unicode.IsSpace)
+}
+
 func (p *Printer) comments(comments ...Comment) {
 	if p.minify {
 		for _, c := range comments {
 			if fileutil.Shebang([]byte("#"+c.Text)) != "" && c.Hash.Col() == 1 && c.Hash.Line() == 1 {
-				p.w.WriteString(strings.TrimRightFunc("#"+c.Text, unicode.IsSpace))
+				p.w.WriteString("#" + trimCommentText(c.Text))
 				p.w.WriteString("\n")
 				p.line++
 			}
@@ -695,6 +703,14 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 func (p *Printer) wordPart(wp, next WordPart) {
 	switch wp := wp.(type) {
 	case *Lit:
+		// Zsh can leave a dollar literal when a continuation separates
+		// it from an opener inside double quotes. Keep it literal when
+		// printing the parts together.
+		if next, ok := next.(*Lit); ok && wp.Value == "$" &&
+			next.Pos().Line() > wp.Pos().Line() &&
+			(strings.HasPrefix(next.Value, "(") || strings.HasPrefix(next.Value, "[")) {
+			p.w.WriteByte('\\')
+		}
 		p.writeLit(wp.Value)
 		// An odd number of trailing backslashes would escape whatever
 		// follows, such as the newline ending a file; escape the last
@@ -859,23 +875,25 @@ func (p *Printer) paramExp(pe *ParamExp) {
 			p.w.WriteByte('/')
 		}
 		p.w.WriteByte('/')
-		if pe.Repl.Orig != nil {
-			p.word(pe.Repl.Orig)
-		}
+		p.paramWord(pe.Repl.Orig)
 		p.w.WriteByte('/')
-		if pe.Repl.With != nil {
-			p.word(pe.Repl.With)
-		}
+		p.paramWord(pe.Repl.With)
 	case pe.Names != 0:
 		p.writeLit(pe.Names.String())
 	case pe.Exp != nil:
 		p.w.WriteString(pe.Exp.Op.String())
-		if pe.Exp.Word != nil {
-			p.word(pe.Exp.Word)
-		}
+		p.paramWord(pe.Exp.Word)
 	}
 	if !pe.Short {
 		p.w.WriteByte('}')
+	}
+}
+
+func (p *Printer) paramWord(w *Word) {
+	if w != nil {
+		// Indentation before the first part would become operand text.
+		p.advanceLine(w.Pos().Line())
+		p.word(w)
 	}
 }
 

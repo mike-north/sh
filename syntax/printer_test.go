@@ -84,7 +84,7 @@ var printTests = []printCase{
 	samePrint("#"),
 	samePrint("#c1\\\n#c2"),
 	samePrint("#\\\n#"),
-	{"#\\\r\n#", "#\\\n#"},
+	samePrint("#\\\r\n#"),
 	samePrint("{\n\tfoo\n\t# bar \\\n}"),
 	samePrint("foo\\\\\nbar"),
 	samePrint("a=b # inline\nbar"),

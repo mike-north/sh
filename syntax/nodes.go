@@ -740,14 +740,19 @@ type Expansion struct {
 // ArithmExp represents an arithmetic expansion.
 type ArithmExp struct {
 	Left, Right Pos
-	Bracket     bool // deprecated $[expr] form
-	Unsigned    bool // mksh's $((# expr))
+	// RightEnd is set when a line continuation splits the closing parentheses.
+	RightEnd Pos
+	Bracket  bool // deprecated $[expr] form
+	Unsigned bool // mksh's $((# expr))
 
 	X ArithmExpr
 }
 
 func (a *ArithmExp) Pos() Pos { return a.Left }
 func (a *ArithmExp) End() Pos {
+	if a.RightEnd.IsValid() {
+		return a.RightEnd
+	}
 	if a.Bracket {
 		return posAddCol(a.Right, 1)
 	}

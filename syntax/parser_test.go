@@ -1550,11 +1550,6 @@ var errorCases = []errorCase{
 		flipConfirmAll, // we are stricter
 	),
 	errCase(
-		"<<\"$bar\"\n$bar",
-		langErr("1:4: expansions not allowed in heredoc words"),
-		flipConfirmAll, // we are stricter
-	),
-	errCase(
 		"<<a <<0\n$(<<$<<",
 		langErr("2:6: `<<` must be followed by a word"),
 	),

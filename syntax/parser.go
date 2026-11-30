@@ -796,7 +796,6 @@ func (p *Parser) doHeredocs() {
 		// Nothing do do; don't even issue a read.
 		return
 	}
-	p.rune() // consume '\n', since we know p.tok == _Newl
 	old := p.quote
 	p.heredocs = p.heredocs[:p.buriedHdocs]
 	for i, r := range hdocs {
@@ -809,7 +808,7 @@ func (p *Parser) doHeredocs() {
 		}
 		stop, quoted := p.unquotedWordBytes(r.Word)
 		p.hdocStops = append(p.hdocStops, stop)
-		if i > 0 && p.r == '\n' {
+		if i == 0 || p.r == '\n' {
 			p.rune()
 		}
 		if quoted {
@@ -1304,7 +1303,7 @@ func (p *Parser) wordPart() WordPart {
 			ar.Right = p.pos
 			p.next()
 		} else {
-			ar.Right = p.arithmEnd(dollDblParen, ar.Left, old)
+			ar.Right, ar.RightEnd = p.arithmEnd(dollDblParen, ar.Left, old)
 		}
 		return ar
 	case dollParen:
@@ -1601,6 +1600,7 @@ zshPrefixLoop:
 	}
 	// Index expressions like ${foo[1]}. Note that expansion suffixes can be combined,
 	// like ${foo[@]//replace/with}.
+	p.skipEscNewl()
 	if p.r == '[' {
 		p.checkLang(p.nextPos(), langBashLike|LangMirBSDKorn|LangZsh, "arrays")
 		// In zsh some of these like ${@[-1]} or ${*[1,3]} work,
@@ -2443,7 +2443,7 @@ func (p *Parser) arithmExpCmd(s *Stmt) {
 		ar.Unsigned = true
 	}
 	ar.X = p.followArithm(dblLeftParen, ar.Left)
-	ar.Right = p.arithmEnd(dblLeftParen, ar.Left, old)
+	ar.Right, _ = p.arithmEnd(dblLeftParen, ar.Left, old)
 	s.Cmd = ar
 }
 
@@ -2554,7 +2554,7 @@ func (p *Parser) loop(fpos Pos) Loop {
 			p.follow(p.pos, "expr", semicolon)
 		}
 		cl.Post = p.arithmExpr(false)
-		cl.Rparen = p.arithmEnd(dblLeftParen, cl.Lparen, old)
+		cl.Rparen, _ = p.arithmEnd(dblLeftParen, cl.Lparen, old)
 		p.got(semicolon)
 		p.got(_Newl)
 		return cl
