@@ -515,14 +515,8 @@ type Parser struct {
 	recoveredErrors  int
 	recoverErrorsMax int
 
-	forbidNested bool
-	paramQuoted  bool
-
-	// Split arithmetic openers can replay input and reuse nested expansions.
-	splitInput        *splitParenInput
-	splitCommand      *splitParenCommand
-	splitPeak         int // peak nesting on the selected path
-	splitDecisionPeak int // peak across attempted alternatives, for cache reuse
+	forbidNested   bool
+	zshParamQuoted bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -595,10 +589,11 @@ const maxNesting = 10_000
 // or with restoring [Parser.openNodes] to its previous value.
 func (p *Parser) enterNode() {
 	p.openNodes++
-	if p.splitInput != nil {
-		p.splitPeak = max(p.splitPeak, p.openNodes)
+	limit := maxNesting
+	if p.parseDepthLimit > 0 {
+		limit = p.parseDepthLimit
 	}
-	if limit := p.nestingLimit(); p.openNodes > limit {
+	if p.openNodes > limit {
 		if p.parseDepthLimit > 0 {
 			// Use the existing terminal EOF path so recovery options cannot turn a
 			// resource refusal into resumed parsing or a successful partial tree.
@@ -607,13 +602,6 @@ func (p *Parser) enterNode() {
 			p.curErr("nesting is deeper than %d levels", limit)
 		}
 	}
-}
-
-func (p *Parser) nestingLimit() int {
-	if p.parseDepthLimit > 0 {
-		return p.parseDepthLimit
-	}
-	return maxNesting
 }
 
 func (p *Parser) leaveNode() { p.openNodes-- }
@@ -626,9 +614,7 @@ func (p *Parser) reset() {
 	p.r, p.w = 0, 0
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
-	p.paramQuoted = false
-	p.splitInput, p.splitCommand = nil, nil
-	p.splitPeak, p.splitDecisionPeak = 0, 0
+	p.zshParamQuoted = false
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1324,14 +1310,6 @@ func (p *Parser) wordPart() WordPart {
 		return ar
 	case dollParen:
 		p.ensureNoNested(p.pos)
-		if p.r == escNewl {
-			old := p.preNested(subCmd)
-			r := p.skipEscNewl()
-			p.postNested(old)
-			if r == '(' && p.err == nil {
-				return p.splitParen()
-			}
-		}
 		return p.cmdSubst()
 	case dollar:
 		pe := p.paramExp()
@@ -1371,7 +1349,6 @@ func (p *Parser) wordPart() WordPart {
 			case '\'':
 				sq.Right = p.nextPos()
 				sq.Value = p.endLit()
-				p.observeSplitCommandQuote(sq.Value)
 
 				p.rune()
 				p.next()
@@ -1485,20 +1462,12 @@ func (p *Parser) wordPart() WordPart {
 }
 
 func (p *Parser) cmdSubst() *CmdSubst {
-	command := p.splitCommand
-	p.splitCommand = nil
-	cs := p.cmdSubstBody()
-	p.splitCommand = command
-	cs.Right = p.matched(cs.Left, dollParen, rightParen)
-	return cs
-}
-
-func (p *Parser) cmdSubstBody() *CmdSubst {
 	cs := &CmdSubst{Left: p.pos}
 	old := p.preNested(subCmd)
 	p.next()
 	cs.Stmts, cs.Last = p.stmtList()
 	p.postNested(old)
+	cs.Right = p.matched(cs.Left, dollParen, rightParen)
 	return cs
 }
 
@@ -1532,9 +1501,11 @@ func (p *Parser) dblQuoted() *DblQuoted {
 // as a literal.
 func (p *Parser) paramExp() *ParamExp {
 	old := p.quote
-	quoted := p.paramQuoted
-	p.paramQuoted = p.inDoubleQuotes()
-	defer func() { p.paramQuoted = quoted }()
+	if p.lang.in(LangZsh) {
+		quoted := p.zshParamQuoted
+		p.zshParamQuoted = p.zshDoubleQuoted()
+		defer func() { p.zshParamQuoted = quoted }()
+	}
 	p.quote = runeByRune
 	// [ParamExp.Short] means we are parsing $exp rather than ${exp}.
 	pe := &ParamExp{
@@ -2503,23 +2474,12 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 
 func (p *Parser) subshell(s *Stmt) {
 	sub := &Subshell{Lparen: p.pos}
-	command := p.splitCommand
-	first := command != nil && !command.sawSubshell && command.open == p.pos
-	if first {
-		command.sawSubshell, command.inSubshell = true, true
-	}
 	// A subshell shares the surrounding pending heredocs, unlike a command
 	// substitution. Its next newline must still consume those document bodies.
 	old := p.quote
 	p.quote = subCmd
 	p.next()
 	sub.Stmts, sub.Last = p.followStmts("(", sub.Lparen)
-	if first {
-		command.inSubshell = false
-		if p.tok == rightParen && p.skipEscNewl() == ')' {
-			command.arithmetic = true
-		}
-	}
 	p.quote = old
 	sub.Rparen = p.matched(sub.Lparen, leftParen, rightParen)
 	s.Cmd = sub

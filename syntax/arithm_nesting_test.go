@@ -38,27 +38,3 @@ func TestNestedCompactArithmeticAllocations(t *testing.T) {
 		t.Fatalf("nested compact arithmetic allocated %.0f times", allocs)
 	}
 }
-
-func BenchmarkNestedSplitArithmetic(b *testing.B) {
-	for _, tc := range []struct {
-		name, source string
-		valid        bool
-	}{
-		{"arithmetic", "echo " + strings.Repeat("$(\\\n(", 256) + "1" + strings.Repeat("))", 256), true},
-		{"command", "echo " + strings.Repeat("$(\\\n(a=", 256) + ":" + strings.Repeat("); printf 1)", 256), true},
-		{"incomplete", "echo " + strings.Repeat("$(\\\n(a=", 256) + ":", false},
-	} {
-		b.Run(tc.name, func(b *testing.B) {
-			p := NewParser(Variant(LangBash))
-			r := strings.NewReader(tc.source)
-			b.ReportAllocs()
-			b.SetBytes(int64(len(tc.source)))
-			for b.Loop() {
-				r.Reset(tc.source)
-				if _, err := p.Parse(r, ""); (err == nil) != tc.valid {
-					b.Fatalf("unexpected parse result: %v", err)
-				}
-			}
-		})
-	}
-}

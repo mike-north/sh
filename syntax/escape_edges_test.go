@@ -25,8 +25,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"parameter operand", "unset x\nif :; then\n    " + printf + "\"$\\\n{x:-ok}\"\nfi\n", "<ok>\n", langResolvedVariants &^ LangZsh, ""},
 		{"Bats parameter operand", "@test \"operand\" {\n    unset x\n    " + printf + "\"$\\\n{x:-ok}\"\n}\n", "<ok>\n", LangBats, ""},
 		{"Zsh literal operand", "unset x\nif :; then\n    " + printf + "\"$\\\n{x:-ok}\"\nfi\n", "<{x:-ok}>\n", LangZsh, ""},
-		{"arithmetic opener", printf + "$\\\n(\\\n(1+2))\n", "<3>\n", langResolvedVariants, ""},
-		{"arithmetic opener after parenthesis", printf + "$(\\\n(1+2))\n", "<3>\n", langResolvedVariants, ""},
+		{"arithmetic continuation after dollar", printf + "$\\\n((1+2))\n", "<3>\n", langResolvedVariants, ""},
 		{"comment before command", "echo A # x\\\r\necho B\n", "A\nB\n", langResolvedVariants, ""},
 		{"comment before heredoc", "cat <<EOF # x\\\r\nbody\nEOF\n", "body\n", langResolvedVariants, ""},
 		{"quoted command", "x=ok; " + printf + "\"$\\\n(printf fine)\"\n", "<fine>\n", langResolvedVariants, "<$(printf fine)>\n"},
@@ -37,14 +36,14 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"quoted heredoc delimiter", "cat <<\"$\\\n{x}\"\nbody\n${x}\n", "body\n", langResolvedVariants, ""},
 		{"bracket heredoc delimiter", "cat <<\"$\\\n[x]\"\nbody\n$[x]\n", "body\n", langResolvedVariants, ""},
 		{"parenthesis heredoc delimiter", "cat <<\"$\\\n(x)\"\nbody\n$(x)\n", "body\n", langResolvedVariants, ""},
-		{"split command fallback", printf + "$(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
-		{"split command fallback after dollar", printf + "$\\\n(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
-		{"split command fallback separated closer", printf + "$(\\\n(printf first) )\n", "<first>\n", langResolvedVariants &^ LangPOSIX, ""},
-		{"split nested arithmetic", printf + "$(\\\n(1+(2*3)))\n", "<7>\n", langResolvedVariants, ""},
-		{"nested continued expansions", printf + "$(\\\n($(\\\n(1+2))+3))\n", "<6>\n", langResolvedVariants, ""},
-		{"nested split command fallback", printf + strings.Repeat("$(\\\n(a=", 8) + ":" + strings.Repeat("); printf 1)", 8) + "\n", "<1>\n", langBashLike, ""},
-		{"fallback after discarded depth refusal", deepSplitCommand(8), "<~~~~~~~~1second>\n", langResolvedVariants &^ LangPOSIX, ""},
-		{"fallback after default depth refusal", deepSplitCommand(maxNesting + 1), "<" + strings.Repeat("~", maxNesting+1) + "1second>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"continued command substitution", printf + "$(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"continued command substitution after dollar", printf + "$\\\n(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"continued command substitution separated closer", printf + "$(\\\n(printf first) )\n", "<first>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"nested arithmetic after dollar continuation", printf + "$\\\n((1+(2*3)))\n", "<7>\n", langResolvedVariants, ""},
+		{"nested continued expansions", printf + "$\\\n(($((1+2))+3))\n", "<6>\n", langResolvedVariants, ""},
+		{"nested continued command substitution", printf + strings.Repeat("$(\\\n(a=", 8) + ":" + strings.Repeat("); printf 1)", 8) + "\n", "<1>\n", langBashLike, ""},
+		{"continued command at configured nesting limit", deepSplitCommand(8), "<~~~~~~~~1second>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"continued command with long assignment", deepSplitCommand(maxNesting + 1), "<" + strings.Repeat("~", maxNesting+1) + "1second>\n", langResolvedVariants &^ LangPOSIX, ""},
 		{"quoted command with comment", printf + "\"$(\\\n(printf first # ))\n); printf second)\"\n", "<firstsecond>\n", langBashLike, ""},
 		{"quoted parameter command with comment", "x=ok; " + printf + "\"${x:+$(\\\n(printf first # ))\n); printf second)}\"\n", "<firstsecond>\n", langBashLike, ""},
 		{"Zsh command with quote in comment", printf + "$(\\\n(printf first # '\n); printf second)\n", "<firstsecond>\n", LangZsh, ""},
@@ -75,7 +74,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
 				t.Parallel()
 				opts := []ParserOption{Variant(lang), KeepComments(true)}
-				if tc.name == "fallback after discarded depth refusal" {
+				if tc.name == "continued command at configured nesting limit" {
 					opts = append(opts, ParseNestingLimit(8))
 				}
 				parser := NewParser(opts...)
@@ -98,8 +97,8 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 						quoted := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted)
 						_, command := quoted.Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
-					case "split command fallback", "split command fallback after dollar", "split command fallback separated closer",
-						"fallback after discarded depth refusal", "fallback after default depth refusal":
+					case "continued command substitution", "continued command substitution after dollar", "continued command substitution separated closer",
+						"continued command at configured nesting limit", "continued command with long assignment":
 						_, command := file.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*CmdSubst)
 						qt.Check(t, qt.IsTrue(command))
 					case "special parameter end":
@@ -212,7 +211,6 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 			for _, src := range []string{
 				"echo $((1)\\\n)",
 				"echo $\\\n((1)\\\n)",
-				"echo $(\\\n(1)\\\n)",
 			} {
 				// Bash accepts a split arithmetic closer. We keep the base
 				// parse error because recording its span would change the AST API.
@@ -224,18 +222,46 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 	}
 }
 
-func TestSplitArithmeticFallbackMatchesBase(t *testing.T) {
+// A continuation between the parentheses retains the base's command
+// grammar. Parsing that spelling as arithmetic is tracked in sh-ast#125.
+func TestParenthesisContinuationMatchesCommand(t *testing.T) {
 	t.Parallel()
-	for lang := range (langResolvedVariants &^ LangPOSIX).bits() {
+	for lang := range langResolvedVariants.bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang), KeepComments(true))
-			for _, rest := range []string{"printf first); printf second)", "printf first) )"} {
-				// A space forces the same command substitution on the base.
-				want, err := p.Parse(newStrictReader("echo $( ("+rest), "")
-				qt.Assert(t, qt.IsNil(err))
-				got, err := p.Parse(iotest.OneByteReader(newStrictReader("echo $(\\\n("+rest)), "")
-				qt.Assert(t, qt.IsNil(err))
-				qt.Check(t, qt.CmpEquals(got, want, cmpOpt))
+			for _, tc := range []struct {
+				prefix, rest string
+			}{
+				{"echo ", "1+2))"},
+				{"echo ", "1+(2*3)))"},
+				{"echo ", "$(\\\n(1+2))+3))"},
+				{"echo ", "1)\\\n)"},
+				{"echo ", "printf first))"},
+				{"echo ", "printf first); printf second)"},
+				{"echo ", "printf first) )"},
+				{"echo ", "printf first # ))\n); printf second)"},
+				{"echo ", "printf '))'); printf second)"},
+				{"echo \"", "printf first # ' ))\n); printf second)\""},
+				{"echo \"", "printf first # ))\n); printf second)\""},
+				{"echo ", "printf \"a))\"; printf one); printf second)"},
+				{"echo ", "printf 'a))'; printf one); printf second)"},
+			} {
+				want, wantErr := p.Parse(newStrictReader(tc.prefix+"$( ("+tc.rest), "")
+				openers := []string{"$(\\\n("}
+				if tc.prefix == "echo " || lang != LangZsh {
+					// Zsh gives a continuation directly after a quoted
+					// dollar literal semantics of its own.
+					openers = append(openers, "$\\\n(\\\n(")
+				}
+				for _, opener := range openers {
+					src := tc.prefix + opener + tc.rest
+					msg := qt.Commentf("input: %q", src)
+					got, gotErr := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
+					qt.Assert(t, qt.CmpEquals(gotErr, wantErr, cmpOpt), msg)
+					if wantErr == nil {
+						qt.Check(t, qt.CmpEquals(got, want, cmpOpt), msg)
+					}
+				}
 			}
 		})
 	}
@@ -253,15 +279,15 @@ func TestZshUnquotedBracketDelimiterBaseError(t *testing.T) {
 	}
 }
 
-func TestSplitArithmeticLookaheadReader(t *testing.T) {
+func TestContinuedOpenersWithShortReaders(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		source     string
 		arithmetic bool
 	}{
-		{"echo $(\\\n(1+(2*3))) tail", true},
+		{"echo $\\\n((1+(2*3))) tail", true},
 		{"echo $(\\\n(printf '))'); printf second) tail", false},
-		{"echo $(\\\n($(\\\n(1+2))+3)) tail", true},
+		{"echo $\\\n(($\\\n((1+2))+3)) tail", true},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			parser := NewParser()
@@ -286,7 +312,7 @@ func TestSplitArithmeticLookaheadReader(t *testing.T) {
 	}
 }
 
-func TestNestedSplitArithmeticDepthLimit(t *testing.T) {
+func TestNestedContinuedCommandDepthLimit(t *testing.T) {
 	t.Parallel()
 	const limit = 128
 	parser := NewParser(ParseNestingLimit(limit), RecoverErrors(1000))
@@ -298,9 +324,11 @@ func TestNestedSplitArithmeticDepthLimit(t *testing.T) {
 	qt.Check(t, qt.IsNil(file))
 }
 
-func TestNestedSplitArithmeticDefaultDepthLimit(t *testing.T) {
+func TestNestedContinuedDefaultDepthLimit(t *testing.T) {
 	t.Parallel()
 	const depth = maxNesting/2 + 1
+	// The continued command form uses the base parser's nesting limit.
+	// Disambiguating it as arithmetic is tracked in sh-ast#125.
 	for _, opener := range []string{"$((", "$(\\\n("} {
 		src := "echo " + strings.Repeat(opener, depth) + "1" + strings.Repeat("))", depth)
 		_, err := NewParser().Parse(newStrictReader(src), "")
@@ -310,87 +338,32 @@ func TestNestedSplitArithmeticDefaultDepthLimit(t *testing.T) {
 	}
 }
 
-func TestSplitArithmeticOpenersMatchCompactSuite(t *testing.T) {
-	t.Parallel()
-	for lang := range langResolvedVariants.bits() {
-		t.Run(lang.String(), func(t *testing.T) {
-			t.Parallel()
-			parser := NewParser(Variant(lang), KeepComments(true))
-			check := func(src string) {
-				t.Helper()
-				split := strings.ReplaceAll(src, "$((", "$(\\\n(")
-				if src == split {
-					return
-				}
-				want, wantErr := parser.Parse(newStrictReader(src), "")
-				if wantErr != nil {
-					return // the split spelling can fall back to command syntax
-				}
-				got, gotErr := parser.Parse(iotest.OneByteReader(newStrictReader(split)), "")
-				msg := qt.Commentf("compact input: %q", src)
-				qt.Assert(t, qt.IsNil(gotErr), msg)
-				qt.Check(t, qt.CmpEquals(got, want, cmpOpt), msg)
-			}
-			for _, fixtures := range [][]fileTestCase{fileTests, fileTestsNoPrint, fileTestsKeepComments} {
-				for _, tc := range fixtures {
-					for _, src := range tc.inputs {
-						check(src)
-					}
-				}
-			}
-			for _, tc := range errorCases {
-				check(tc.in)
-			}
-			for _, tc := range printTests {
-				check(tc.in)
-				check(tc.want)
-			}
-		})
-	}
-}
-
-const continuedInvalidArithmetic = "printf '<%s>\\n' $\\\n(\\\n(printf first))\n"
-
 func TestContinuedInvalidArithmetic(t *testing.T) {
 	t.Parallel()
-	const printf = "printf '<%s>\\n' "
-	for _, tc := range []struct {
-		source string
-		langs  LangVariant
-	}{
-		{continuedInvalidArithmetic, langResolvedVariants},
-		{printf + "$(\\\n(printf first))\n", langResolvedVariants},
-		{printf + "$(\\\n(printf first # ))\n); printf second)\n", langResolvedVariants},
-		{printf + "\"$(\\\n(printf first # ))\n); printf second)\"\n", langResolvedVariants &^ langBashLike},
-		{printf + "\"$(\\\n(printf first # ' ))\n); printf second)\"\n", langResolvedVariants},
-		{printf + "$(\\\n(printf \"a))\"; printf one); printf second)\n", LangZsh},
-		{printf + "$(\\\n(printf 'a))'; printf one); printf second)\n", LangZsh},
-		{deepSplitCommand(8), LangPOSIX},
-	} {
-		for lang := range tc.langs.bits() {
-			t.Run(lang.String()+"/"+tc.source, func(t *testing.T) {
-				p := NewParser(Variant(lang))
-				compact := strings.ReplaceAll(tc.source, "\\\n", "")
-				_, err := p.Parse(newStrictReader(compact), "")
-				var compactErr ParseError
-				qt.Assert(t, qt.ErrorAs(err, &compactErr))
-				_, err = p.Parse(iotest.OneByteReader(newStrictReader(tc.source)), "")
-				var splitErr ParseError
-				qt.Assert(t, qt.ErrorAs(err, &splitErr))
-				qt.Check(t, qt.Equals(splitErr.Text, compactErr.Text))
-				qt.Check(t, qt.Equals(splitErr.Incomplete, compactErr.Incomplete))
-				t.Run("shell", func(t *testing.T) {
-					dir := t.TempDir()
-					for _, src := range []string{tc.source, compact} {
-						got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
-						var exitErr *exec.ExitError
-						qt.Check(t, qt.ErrorAs(err, &exitErr))
-						qt.Check(t, qt.HasLen(got, 0))
-						qt.Check(t, qt.IsTrue(stderr != ""))
-					}
-				})
+	const continued = "printf '<%s>\\n' $\\\n((printf first))\n"
+	compact := strings.ReplaceAll(continued, "\\\n", "")
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			p := NewParser(Variant(lang))
+			_, err := p.Parse(newStrictReader(compact), "")
+			var compactErr ParseError
+			qt.Assert(t, qt.ErrorAs(err, &compactErr))
+			_, err = p.Parse(iotest.OneByteReader(newStrictReader(continued)), "")
+			var continuedErr ParseError
+			qt.Assert(t, qt.ErrorAs(err, &continuedErr))
+			qt.Check(t, qt.Equals(continuedErr.Text, compactErr.Text))
+			qt.Check(t, qt.Equals(continuedErr.Incomplete, compactErr.Incomplete))
+			t.Run("shell", func(t *testing.T) {
+				dir := t.TempDir()
+				for _, src := range []string{continued, compact} {
+					got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
+					var exitErr *exec.ExitError
+					qt.Check(t, qt.ErrorAs(err, &exitErr))
+					qt.Check(t, qt.HasLen(got, 0))
+					qt.Check(t, qt.IsTrue(stderr != ""))
+				}
 			})
-		}
+		})
 	}
 }
 
@@ -421,7 +394,7 @@ func deepSplitCommand(tildes int) string {
 		"1; printf %s \"$a\"); printf second)\n"
 }
 
-func TestSplitCommandDepthLimit(t *testing.T) {
+func TestContinuedCommandAtNestingLimit(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name          string
@@ -430,7 +403,7 @@ func TestSplitCommandDepthLimit(t *testing.T) {
 		{"configured", 8, 8},
 		{"default", 0, maxNesting + 1},
 	} {
-		for lang := range (langResolvedVariants &^ LangPOSIX).bits() {
+		for lang := range langResolvedVariants.bits() {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
 				p := NewParser(Variant(lang), ParseNestingLimit(tc.limit))
 				src := deepSplitCommand(tc.tildes)
@@ -450,14 +423,23 @@ func TestContinuedArithmeticOpeners(t *testing.T) {
 	for lang := range langResolvedVariants.bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang))
-			for _, opener := range []string{"$\\\n((", "$(\\\n(", "$\\\n(\\\n("} {
-				src := "echo " + opener + "1+2))"
+			for _, tc := range []struct {
+				opener, compact string
+			}{
+				{"$\\\n((", "$(("},
+				{"$\\\n\\\n((", "$(("},
+				// Keep the base command grammar when the parentheses are
+				// separated. Arithmetic disambiguation is in sh-ast#125.
+				{"$(\\\n(", "$( ("},
+				{"$\\\n(\\\n(", "$( ("},
+			} {
+				want, err := p.Parse(newStrictReader("echo "+tc.compact+"1+2))"), "")
+				qt.Assert(t, qt.IsNil(err))
+				src := "echo " + tc.opener + "1+2))"
 				f, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
 				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.CmpEquals(f, want, cmpOpt))
 				part := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0]
-				// The parser currently treats all three forms as arithmetic.
-				_, arithmetic := part.(*ArithmExp)
-				qt.Check(t, qt.IsTrue(arithmetic))
 				qt.Check(t, qt.Equals(part.Pos(), NewPos(5, 1, 6)))
 				qt.Check(t, qt.Equals(part.End().Offset(), uint(len(src))))
 			}
