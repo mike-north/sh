@@ -159,6 +159,27 @@ func TestForkHeredocContinuation(t *testing.T) {
 	}
 }
 
+func TestForkDashHeredocContinuationTabs(t *testing.T) {
+	t.Parallel()
+	const src = "printf \"<%s>\\n\" \"$(cat <<-EOF\n\n\\\n\t\\\n\t\tEOF\nEOF\n)\"\n"
+	if got := forkStdout(t, "dash", src); got != "<\n\\\n\t\tEOF>\n" {
+		t.Fatalf("source stdout=%q", got)
+	}
+	for _, lang := range []syntax.LangVariant{syntax.LangPOSIX, syntax.LangAuto} {
+		t.Run(lang.String(), func(t *testing.T) {
+			file := forkParse(t, src, syntax.Variant(syntax.LangPOSIX))
+			printed := forkPrint(t, file, syntax.PrinterVariant(lang))
+			if got := forkStdout(t, "dash", printed); got != "<\n\\\n\t\t\tEOF>\n" {
+				t.Fatalf("formatted stdout=%q, source=%q", got, printed)
+			}
+			again := forkPrint(t, forkParse(t, printed, syntax.Variant(syntax.LangPOSIX)), syntax.PrinterVariant(lang))
+			if again != printed {
+				t.Fatalf("second pass=%q, first pass=%q", again, printed)
+			}
+		})
+	}
+}
+
 // Zsh option overrides precede the length/existence operator. Reprinting must
 // preserve both the parameter state and the independently known shell value.
 func TestForkZshPrefixOrder(t *testing.T) {
