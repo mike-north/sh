@@ -1327,7 +1327,9 @@ loop:
 func (p *Parser) advanceLitHdoc(r rune) {
 	// A literal can start mid-line after an expansion or an escaped newline.
 	// Only compare complete lines, starting before any tabs stripped by <<-.
-	matchLine := r != escNewl && p.lineStart
+	// A continuation with nothing before it still starts a complete
+	// tab-stripping line in Bash, dash, and mksh.
+	matchLine := p.lineStart && (r != escNewl || p.quote == hdocBodyTabs && p.lang != LangZsh)
 	for r == escNewl {
 		r = p.rune()
 	}
