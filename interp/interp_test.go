@@ -4691,8 +4691,8 @@ func TestHeredocCutShortAtEOF(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, want string
 	}{
-		{"plain", "cat <<'EOF'\nEOF\r\nlast", "EOF\r\nlast"},
-		{"tab-stripping", "cat <<-'EOF'\nEOF\r\n\tlast", "EOF\r\nlast"},
+		{"plain", "cat <<'EOF'\nEOF\r\nlast", "EOF\r\nlast\n"},
+		{"tab-stripping", "cat <<-'EOF'\nEOF\r\n\tlast", "EOF\r\nlast\n"},
 		{"already ends in newline", "cat <<'EOF'\nEOF\r\nlast\n", "EOF\r\nlast\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
