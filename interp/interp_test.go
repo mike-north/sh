@@ -26,6 +26,7 @@ import (
 	"mvdan.cc/sh/v3/internal"
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
+	"mvdan.cc/sh/v3/syntax/typedjson"
 )
 
 // runnerRunTimeout is the context timeout used by any tests calling [Runner.Run].
@@ -4684,6 +4685,57 @@ func TestRunnerRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHeredocCutShortAtEOF(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"plain", "cat <<'EOF'\nEOF\r\nlast", "EOF\r\nlast\n"},
+		{"tab-stripping", "cat <<-'EOF'\nEOF\r\n\tlast", "EOF\r\nlast\n"},
+		{"final tab-only line", "cat <<-'EOF'\nEOF\r\n\t", "EOF\r\n\n"},
+		{"leading empty line", "cat <<-'EOF'\n\nEOF\r\nlast", "\nEOF\r\nlast\n"},
+		{"leading tab-only and empty line", "cat <<-'EOF'\n\t\n\nEOF\r\nlast", "\n\nEOF\r\nlast\n"},
+		{"already ends in newline", "cat <<'EOF'\nEOF\r\nlast\n", "EOF\r\nlast\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := parse(t, nil, tc.src)
+			qt.Assert(t, qt.IsFalse(file.Stmts[0].Redirs[0].ClosePos.IsValid()))
+			var out bytes.Buffer
+			runner, err := interp.New(interp.StdIO(nil, &out, nil), interp.ExecHandlers(testExecHandler))
+			qt.Assert(t, qt.IsNil(err))
+			ctx, cancel := context.WithTimeout(t.Context(), runnerRunTimeout)
+			defer cancel()
+			qt.Assert(t, qt.IsNil(runner.Run(ctx, file)))
+			qt.Check(t, qt.Equals(out.String(), tc.want))
+		})
+	}
+}
+
+func TestLegacyJSONHeredocClosingTabs(t *testing.T) {
+	t.Parallel()
+	const source = "cat <<-EOF\n\tbody\n\tEOF\n"
+	file := parse(t, nil, source)
+	// Older JSON trees recorded the body and its positions but omitted ClosePos.
+	file.Stmts[0].Redirs[0].ClosePos = syntax.Pos{}
+	var encoded bytes.Buffer
+	qt.Assert(t, qt.IsNil(typedjson.Encode(&encoded, file)))
+	decoded, err := typedjson.Decode(&encoded)
+	qt.Assert(t, qt.IsNil(err))
+
+	var printed strings.Builder
+	qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, decoded)))
+	qt.Check(t, qt.Equals(printed.String(), "cat <<-EOF\n\tbody\nEOF\n"))
+
+	var out bytes.Buffer
+	runner, err := interp.New(interp.StdIO(nil, &out, nil), interp.ExecHandlers(testExecHandler))
+	qt.Assert(t, qt.IsNil(err))
+	ctx, cancel := context.WithTimeout(t.Context(), runnerRunTimeout)
+	defer cancel()
+	qt.Assert(t, qt.IsNil(runner.Run(ctx, decoded)))
+	qt.Check(t, qt.Equals(out.String(), "body\n"))
 }
 
 func TestRunnerUnsupported(t *testing.T) {

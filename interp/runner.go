@@ -951,6 +951,10 @@ func (r *Runner) hdocReader(rd *syntax.Redirect) (stdinFile, error) {
 		return nil, err
 	}
 	hdoc := r.hdocString(rd)
+	if hdocNeedsNewline(rd) {
+		// Like Bash, end a body cut short by EOF or a backquote with a newline.
+		hdoc += "\n"
+	}
 	// We write to the pipe in a new goroutine,
 	// as pipe writes may block once the buffer gets full.
 	// We still construct and buffer the entire heredoc first,
@@ -1005,9 +1009,6 @@ func (r *Runner) hdocString(rd *syntax.Redirect) string {
 	var buf strings.Builder
 	var cur []syntax.WordPart
 	flushLine := func() {
-		if buf.Len() > 0 {
-			buf.WriteByte('\n')
-		}
 		buf.WriteString(r.hdocWord(&syntax.Word{Parts: cur}, quoted))
 		cur = cur[:0]
 	}
@@ -1021,6 +1022,7 @@ func (r *Runner) hdocString(rd *syntax.Redirect) string {
 		for part := range strings.SplitSeq(lit.Value, "\n") {
 			if !first {
 				flushLine()
+				buf.WriteByte('\n')
 			}
 			first = false
 			part = strings.TrimLeft(part, "\t")
@@ -1029,6 +1031,16 @@ func (r *Runner) hdocString(rd *syntax.Redirect) string {
 	}
 	flushLine()
 	return buf.String()
+}
+
+// hdocNeedsNewline reports whether a here-document body was cut short
+// in the middle of a line, by EOF or by a closing backquote.
+func hdocNeedsNewline(rd *syntax.Redirect) bool {
+	if rd.Hdoc == nil || len(rd.Hdoc.Parts) == 0 || rd.ClosePos.IsValid() {
+		return false
+	}
+	lit, ok := rd.Hdoc.Parts[len(rd.Hdoc.Parts)-1].(*syntax.Lit)
+	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, rd.Op == syntax.DashHdoc, lit.Pos().Offset(), lit.End().Offset())
 }
 
 func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, error) {

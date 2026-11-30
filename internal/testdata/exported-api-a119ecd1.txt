@@ -769,11 +769,12 @@ type QuoteError struct {
 }
 type RedirOperator token
 type Redirect struct {
-	OpPos Pos
-	Op    RedirOperator
-	N     *Lit
-	Word  *Word
-	Hdoc  *Word
+	OpPos    Pos
+	ClosePos Pos
+	Op       RedirOperator
+	N        *Lit
+	Word     *Word
+	Hdoc     *Word
 }
 type Replace struct {
 	All        bool
