@@ -1,13 +1,12 @@
 # Changelog
 
-## [3.14.3] - 2026-11-29
+## [3.14.5] - 2026-11-29
 
 - **cmd/shfmt**
   - Infer the heredoc dialect with `--from-json` when no dialect is selected
   - Report printer errors when formatting a decoded AST with `--from-json`
 - **syntax**
   - Add `Redirect.ClosePos` to report the position of a heredoc closing word
-  - Add `PrinterVariant` to select the shell dialect for formatting heredoc delimiters
   - Match heredoc delimiters on complete logical lines, including inside backquotes and after indented empty continuations in Bash and mksh `<<-` bodies
   - Decode ANSI-C escapes in heredoc delimiters, including Unicode escapes as UTF-8, and apply Bash quoting-byte restrictions only in Bash and Bats
   - Preserve heredoc delimiter words during simplification and derive closing lines from the printed openers using the shell dialect
@@ -18,6 +17,12 @@
 - **interp**
   - Preserve leading blank lines in tab-stripping heredocs
   - End a heredoc body cut short in the middle of a line with a newline, as Bash does
+
+## [3.14.4] - 2026-11-30
+
+- **syntax**
+  - Preserve carriage returns after backslashes and in heredocs with literal CR delimiters - mike-north/sh-ast#121
+  - Handle continuations directly after `$` and within `${…}`, including defaults on `$!`, a split `:-` inside arithmetic, and prefix removal on the argument count, while preserving literal bracket heredoc delimiters. Keep the base Zsh grammar and formatting inside `${…}` and preserve Zsh bracket arithmetic outside it - mike-north/sh-ast#122
 
 ## [3.14.2] - 2026-11-26
 

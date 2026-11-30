@@ -22,6 +22,22 @@ import (
 // call it directly, for example KeepPadding(true)(printer).
 type PrinterOption func(*Printer)
 
+// printerVariant sets the shell language used to format heredocs.
+// By default, or with [LangAuto], the printer selects a compatible variant
+// to read back each delimiter and uses Bash behavior for bodies cut short at EOF.
+func printerVariant(lang LangVariant) PrinterOption {
+	if lang != LangAuto {
+		lang = lang.parserVariant()
+	}
+	return func(p *Printer) { p.lang = lang }
+}
+
+func init() {
+	internal.SetPrinterVariant = func(printer any, variant int) {
+		printerVariant(LangVariant(variant))(printer.(*Printer))
+	}
+}
+
 // Indent sets the number of spaces used for indentation. If set to 0,
 // tabs will be used instead.
 func Indent(spaces uint) PrinterOption {
@@ -99,16 +115,6 @@ func SingleLine(enabled bool) PrinterOption {
 // FunctionNextLine will place a function's opening braces on the next line.
 func FunctionNextLine(enabled bool) PrinterOption {
 	return func(p *Printer) { p.funcNextLine = enabled }
-}
-
-// PrinterVariant sets the shell language used to format heredocs.
-// By default, or with [LangAuto], the printer selects a compatible variant
-// to read back each delimiter and uses Bash behavior for bodies cut short at EOF.
-func PrinterVariant(lang LangVariant) PrinterOption {
-	if lang != LangAuto {
-		lang = lang.parserVariant()
-	}
-	return func(p *Printer) { p.lang = lang }
 }
 
 // NewPrinter allocates a new Printer and applies any number of options.
@@ -257,6 +263,7 @@ type Printer struct {
 	tabWriter *tabwriter.Writer
 	cols      colCounter // used for [KeepPadding]
 
+	lang           LangVariant
 	indentSpaces   uint
 	binNextLine    bool
 	swtCaseIndent  bool
@@ -293,10 +300,10 @@ type Printer struct {
 	levelIncs []bool
 
 	nestedBinary bool
+	zshParam     bool
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs    []pendingHeredoc
-	lang            LangVariant
 	delimiterParser *Parser
 	err             error
 
@@ -316,6 +323,7 @@ func (p *Printer) reset() {
 	p.lastLevel, p.level = 0, 0
 	p.levelIncs = p.levelIncs[:0]
 	p.nestedBinary = false
+	p.zshParam = false
 	p.pendingHdocs = p.pendingHdocs[:0]
 	p.err = nil
 }
@@ -820,18 +828,26 @@ func (p *Printer) flushComments() {
 		// don't go back one line, which may happen in some edge cases
 		p.advanceLine(cline)
 		p.w.WriteByte('#')
-		p.writeLit(strings.TrimRightFunc(c.Text, unicode.IsSpace))
+		p.writeLit(trimCommentText(c.Text))
 		p.wantNewline = true
 		p.mustNewline = true
 	}
 	p.pendingComments = nil
 }
 
+func trimCommentText(s string) string {
+	// Removing the CR would leave a backslash immediately before LF.
+	if strings.HasSuffix(s, "\\\r") {
+		return s
+	}
+	return strings.TrimRightFunc(s, unicode.IsSpace)
+}
+
 func (p *Printer) comments(comments ...Comment) {
 	if p.minify {
 		for _, c := range comments {
 			if fileutil.Shebang([]byte("#"+c.Text)) != "" && c.Hash.Col() == 1 && c.Hash.Line() == 1 {
-				p.w.WriteString(strings.TrimRightFunc("#"+c.Text, unicode.IsSpace))
+				p.w.WriteString("#" + trimCommentText(c.Text))
 				p.w.WriteString("\n")
 				p.line++
 			}
@@ -855,6 +871,12 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		if i+1 < len(wps) {
 			next = wps[i+1]
 		}
+		if i > 0 && !p.zshParam && literalDollarContinuation(wps[i-1], wp) {
+			// In Zsh double quotes, the continuation separates the dollar
+			// from an expansion opener. Preserve it even in single-line mode.
+			p.w.WriteString("\\\n")
+			p.advanceLine(wp.Pos().Line())
+		}
 		// Keep escaped newlines separating word parts when quoted.
 		// Note that those escaped newlines don't cause indentaiton.
 		// When not quoted, we strip them out consistently,
@@ -868,6 +890,16 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		p.wordPart(wp, next)
 		p.advanceLine(wp.End().Line())
 	}
+}
+
+func literalDollarContinuation(prev, next WordPart) bool {
+	dollar, ok := prev.(*Lit)
+	if !ok || dollar.Value != "$" {
+		return false
+	}
+	lit, ok := next.(*Lit)
+	return ok && dollar.End().Line() < lit.Pos().Line() &&
+		(strings.HasPrefix(lit.Value, "(") || strings.HasPrefix(lit.Value, "["))
 }
 
 func (p *Printer) wordPart(wp, next WordPart) {
@@ -913,6 +945,12 @@ func (p *Printer) wordPart(wp, next WordPart) {
 		}
 		p.paramExp(wp)
 	case *ArithmExp:
+		if wp.Bracket && p.lang == LangZsh {
+			p.w.WriteString("$[")
+			p.arithmExpr(wp.X, false, false)
+			p.w.WriteByte(']')
+			return
+		}
 		p.w.WriteString("$((")
 		if wp.Unsigned {
 			p.w.WriteString("# ")
@@ -970,6 +1008,8 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		p.wroteIndex(pe.Index)
 		return
 	}
+	oldZshParam := p.zshParam
+	p.zshParam = oldZshParam || !pe.Short && p.lang == LangZsh
 	p.w.WriteByte('$')
 	if !pe.Short {
 		p.w.WriteByte('{')
@@ -1027,9 +1067,15 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		}
 	case pe.Slice != nil:
 		p.w.WriteByte(':')
+		if !p.zshParam && pe.Slice.Offset != nil {
+			p.advanceLine(pe.Slice.Offset.Pos().Line())
+		}
 		p.arithmExpr(pe.Slice.Offset, true, true)
 		if pe.Slice.Length != nil {
 			p.w.WriteByte(':')
+			if !p.zshParam {
+				p.advanceLine(pe.Slice.Length.Pos().Line())
+			}
 			p.arithmExpr(pe.Slice.Length, true, false)
 		}
 	case pe.Repl != nil:
@@ -1037,23 +1083,28 @@ func (p *Printer) paramExp(pe *ParamExp) {
 			p.w.WriteByte('/')
 		}
 		p.w.WriteByte('/')
-		if pe.Repl.Orig != nil {
-			p.word(pe.Repl.Orig)
-		}
+		p.paramWord(pe.Repl.Orig)
 		p.w.WriteByte('/')
-		if pe.Repl.With != nil {
-			p.word(pe.Repl.With)
-		}
+		p.paramWord(pe.Repl.With)
 	case pe.Names != 0:
 		p.writeLit(pe.Names.String())
 	case pe.Exp != nil:
 		p.w.WriteString(pe.Exp.Op.String())
-		if pe.Exp.Word != nil {
-			p.word(pe.Exp.Word)
-		}
+		p.paramWord(pe.Exp.Word)
 	}
 	if !pe.Short {
 		p.w.WriteByte('}')
+	}
+	p.zshParam = oldZshParam
+}
+
+func (p *Printer) paramWord(w *Word) {
+	if w != nil {
+		// Indentation before the first part would become operand text.
+		if !p.zshParam {
+			p.advanceLine(w.Pos().Line())
+		}
+		p.word(w)
 	}
 }
 

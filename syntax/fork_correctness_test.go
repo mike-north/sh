@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"mvdan.cc/sh/v3/internal"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -167,12 +168,13 @@ func TestForkDashHeredocContinuationTabs(t *testing.T) {
 	}
 	for _, lang := range []syntax.LangVariant{syntax.LangPOSIX, syntax.LangAuto} {
 		t.Run(lang.String(), func(t *testing.T) {
+			variant := func(p *syntax.Printer) { internal.SetPrinterVariant(p, int(lang)) }
 			file := forkParse(t, src, syntax.Variant(syntax.LangPOSIX))
-			printed := forkPrint(t, file, syntax.PrinterVariant(lang))
+			printed := forkPrint(t, file, variant)
 			if got := forkStdout(t, "dash", printed); got != "<\n\\\n\t\tEOF>\n" {
 				t.Fatalf("formatted stdout=%q, source=%q", got, printed)
 			}
-			again := forkPrint(t, forkParse(t, printed, syntax.Variant(syntax.LangPOSIX)), syntax.PrinterVariant(lang))
+			again := forkPrint(t, forkParse(t, printed, syntax.Variant(syntax.LangPOSIX)), variant)
 			if again != printed {
 				t.Fatalf("second pass=%q, first pass=%q", again, printed)
 			}

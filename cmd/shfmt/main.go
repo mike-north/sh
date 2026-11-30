@@ -23,6 +23,7 @@ import (
 	"mvdan.cc/editorconfig"
 
 	"mvdan.cc/sh/v3/fileutil"
+	"mvdan.cc/sh/v3/internal"
 	"mvdan.cc/sh/v3/syntax"
 	"mvdan.cc/sh/v3/syntax/typedjson"
 )
@@ -520,7 +521,6 @@ func formatBytes(src []byte, path string, fileLang syntax.LangVariant) error {
 		}
 		fileLang, fileLangFromEditorConfig = propsOptions(fileLang, props)
 	}
-	syntax.PrinterVariant(fileLang)(printer)
 	var node syntax.Node
 	var err error
 	if fromJSON.val {
@@ -552,6 +552,7 @@ func formatBytes(src []byte, path string, fileLang syntax.LangVariant) error {
 		// and allow using --to-json=pretty or --to-json=indent.
 		return typedjson.EncodeOptions{Indent: "\t"}.Encode(os.Stdout, node)
 	}
+	internal.SetPrinterVariant(printer, int(fileLang))
 	writeBuf.Reset()
 	if err := printer.Print(&writeBuf, node); err != nil {
 		return err

@@ -56,7 +56,7 @@ func TestPrintHeredocDialect(t *testing.T) {
 			f, err := parser.Parse(strings.NewReader(src), "")
 			qt.Assert(t, qt.IsNil(err))
 			for _, lang := range []LangVariant{LangAuto, tc.lang} {
-				printer := NewPrinter(PrinterVariant(lang))
+				printer := NewPrinter(printerVariant(lang))
 				var out strings.Builder
 				qt.Assert(t, qt.IsNil(printer.Print(&out, f)), qt.Commentf("printer variant %s", lang))
 				qt.Check(t, qt.Equals(out.String(), src), qt.Commentf("printer variant %s", lang))
@@ -77,7 +77,7 @@ func TestPrintHeredocEOFByDialect(t *testing.T) {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
 				t.Parallel()
 				parser := NewParser(Variant(lang), KeepComments(true))
-				printer := NewPrinter(PrinterVariant(lang))
+				printer := NewPrinter(printerVariant(lang))
 				f, err := parser.Parse(strings.NewReader(tc.src), "")
 				qt.Assert(t, qt.IsNil(err))
 				qt.Check(t, qt.IsFalse(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
@@ -120,7 +120,7 @@ func TestPrintIndentedHeredocContinuation(t *testing.T) {
 		t.Run(lang.String(), func(t *testing.T) {
 			t.Parallel()
 			parser := NewParser(Variant(lang))
-			printer := NewPrinter(PrinterVariant(lang))
+			printer := NewPrinter(printerVariant(lang))
 			f, err := parser.Parse(strings.NewReader(src), "")
 			qt.Assert(t, qt.IsNil(err))
 			var first, second strings.Builder
@@ -222,13 +222,15 @@ var printTests = []printCase{
 	samePrint("#"),
 	samePrint("#c1\\\n#c2"),
 	samePrint("#\\\n#"),
-	{"#\\\r\n#", "#\\\n#"},
+	samePrint("#\\\r\n#"),
 	samePrint("{\n\tfoo\n\t# bar \\\n}"),
 	samePrint("foo\\\\\nbar"),
 	samePrint("a=b # inline\nbar"),
 	samePrint("a=$(b) # inline"),
 	samePrint("foo # inline\n# after"),
 	samePrint("$(a) $(b)"),
+	{"echo $\\\n$ \"$\\\n?\" $\\\n{x}", "echo $$ \"$?\" ${x}"},
+	{"echo $\\\n'a' $\\\n\"q\" \"$\\\n'a'\" \"$\\\n\"q\"\"", "echo $'a' $\"\\\nq\" \"$'a'\" \"$\"q\"\""},
 	{"if a\nthen\n\tb\nfi", "if a; then\n\tb\nfi"},
 	samePrint("if a; then\n\tb\nelse\n\tc\nfi"),
 	{"if a; then b\nelse c\nfi", "if a; then\n\tb\nelse\n\tc\nfi"},
@@ -839,6 +841,32 @@ func TestPrintTable(t *testing.T) {
 		})
 		t.Run(fmt.Sprintf("#%03d-redo", i), func(t *testing.T) {
 			printTest(t, parser, printer, tc.want, tc.want)
+		})
+	}
+}
+
+func TestPrintDollarContinuation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []printCase{
+		{"echo $\\\n(cmd) \"$\\\n(cmd)\"", "echo $(cmd) \"$(cmd)\""},
+		{"echo $\\\n((1+2)) \"$\\\n((1+2))\"", "echo $((1+2)) \"$((1+2))\""},
+		{"echo $\\\n[1+2] \"$\\\n[1+2]\"", "echo $((1+2)) \"$((1+2))\""},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			t.Parallel()
+			parser, printer := NewParser(), NewPrinter()
+			file, err := parser.Parse(strings.NewReader(tc.in), "")
+			qt.Assert(t, qt.IsNil(err))
+			printed, err := strPrint(printer, file)
+			qt.Assert(t, qt.IsNil(err))
+			got, err := parser.Parse(strings.NewReader(printed), "")
+			qt.Assert(t, qt.IsNil(err))
+			want, err := parser.Parse(strings.NewReader(tc.want), "")
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.CmpEquals(got, want, cmpOpt), qt.Commentf("printed %q", printed))
+			reprinted, err := strPrint(printer, got)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(reprinted, printed))
 		})
 	}
 }

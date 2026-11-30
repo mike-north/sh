@@ -1,0 +1,863 @@
+// mvdan.cc/sh/v3/expand
+const (
+	Unknown ValueKind = iota
+	String
+	NameRef
+	Indexed
+	Associative
+	KeepValue
+	Unset = Unknown
+)
+func (UnexpectedCommandError) Error() string
+func (UnsetParameterError) Error() string
+func (ValueKind) String() string
+func (Variable) Declared() bool
+func (Variable) Flags() string
+func (Variable) IsSet() bool
+func (Variable) Resolve(Environ) (string, Variable)
+func (Variable) String() string
+func Arithm(*Config, syntax.ArithmExpr) (int, error)
+func Braces(*syntax.Word) []*syntax.Word
+func BracesSeq(*Config, *syntax.Word) iter.Seq2[*syntax.Word, error]
+func Document(*Config, *syntax.Word) (string, error)
+func Fields(*Config, ...*syntax.Word) ([]string, error)
+func FieldsSeq(*Config, ...*syntax.Word) iter.Seq2[string, error]
+func Format(*Config, string, []string) (string, int, error)
+func FuncEnviron(func(string) string) Environ
+func ListEnviron(...string) Environ
+func Literal(*Config, *syntax.Word) (string, error)
+func Pattern(*Config, *syntax.Word) (string, error)
+func ReadFields(*Config, string, int, bool) []string
+type Config struct {
+	Env        Environ
+	CmdSubst   func(io.Writer, *syntax.CmdSubst) error
+	ProcSubst  func(*syntax.ProcSubst) (string, error)
+	ReadDir    func(string) ([]fs.FileInfo, error)
+	ReadDir2   func(string) ([]fs.DirEntry, error)
+	GlobStar   bool
+	DotGlob    bool
+	NoCaseGlob bool
+	NullGlob   bool
+	NoUnset    bool
+	ExtGlob    bool
+
+}// contains filtered or unexported fields
+
+type Environ interface {
+	Get(string) Variable
+	Each(func(string, Variable) bool)
+}
+type UnexpectedCommandError struct{ Node *syntax.CmdSubst }
+type UnsetParameterError struct {
+	Node    *syntax.ParamExp
+	Message string
+}
+type ValueKind uint8
+type Variable struct {
+	Set      bool
+	Local    bool
+	Exported bool
+	ReadOnly bool
+	Kind     ValueKind
+	Str      string
+	List     []string
+	Map      map[string]string
+	Indexes  []int
+}
+type WriteEnviron interface {
+	Environ
+	Set(string, Variable) error
+}
+
+// mvdan.cc/sh/v3/fileutil
+const (
+	ConfNotScript ScriptConfidence = iota
+	ConfIfShebang
+	ConfIsScript
+)
+func CouldBeScript(fs.FileInfo) ScriptConfidence
+func CouldBeScript2(fs.DirEntry) ScriptConfidence
+func HasShebang([]byte) bool
+func Shebang([]byte) string
+type ScriptConfidence int
+
+// mvdan.cc/sh/v3/interp
+const (
+	AccessRead  AccessMode = 0b100
+	AccessWrite AccessMode = 0b010
+	AccessExec  AccessMode = 0b001
+)
+func (*Runner) Exited() bool
+func (*Runner) Reset()
+func (*Runner) Run(context.Context, syntax.Node) error
+func (*Runner) Subshell() *Runner
+func (ExitStatus) Error() string
+func (HandlerContext) Builtin(context.Context, []string) error
+func AccessHandler(AccessHandlerFunc) RunnerOption
+func BashOpts(...string) RunnerOption
+func CallHandler(CallHandlerFunc) RunnerOption
+func DefaultAccessHandler() AccessHandlerFunc
+func DefaultExecHandler(time.Duration) ExecHandlerFunc
+func DefaultOpenHandler() OpenHandlerFunc
+func DefaultReadDirHandler() ReadDirHandlerFunc
+func DefaultReadDirHandler2() ReadDirHandlerFunc2
+func DefaultStatHandler() StatHandlerFunc
+func Dir(string) RunnerOption
+func Env(expand.Environ) RunnerOption
+func ExecHandler(ExecHandlerFunc) RunnerOption
+func ExecHandlers(...func(ExecHandlerFunc) ExecHandlerFunc) RunnerOption
+func HandlerCtx(context.Context) HandlerContext
+func Interactive(bool) RunnerOption
+func IsBuiltin(string) bool
+func IsExitStatus(error) (uint8, bool)
+func LookPath(expand.Environ, string) (string, error)
+func LookPathDir(string, expand.Environ, string) (string, error)
+func New(...RunnerOption) (*Runner, error)
+func NewExitStatus(uint8) error
+func OpenHandler(OpenHandlerFunc) RunnerOption
+func Params(...string) RunnerOption
+func ReadDirHandler(ReadDirHandlerFunc) RunnerOption
+func ReadDirHandler2(ReadDirHandlerFunc2) RunnerOption
+func StatHandler(StatHandlerFunc) RunnerOption
+func StdIO(io.Reader, io.Writer, io.Writer) RunnerOption
+type AccessHandlerFunc func(context.Context, string, AccessMode) error
+type AccessMode uint32
+type CallHandlerFunc func(context.Context, []string) ([]string, error)
+type ExecHandlerFunc func(context.Context, []string) error
+type ExitStatus uint8
+type HandlerContext struct {
+	Env            expand.Environ
+	Dir            string
+	Pos            syntax.Pos
+	Stdin          io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	LastExitStatus int
+
+}// contains filtered or unexported fields
+
+type OpenHandlerFunc func(context.Context, string, int, os.FileMode) (io.ReadWriteCloser, error)
+type ReadDirHandlerFunc func(context.Context, string) ([]fs.FileInfo, error)
+type ReadDirHandlerFunc2 func(context.Context, string) ([]fs.DirEntry, error)
+type Runner struct {
+	Env    expand.Environ
+	Dir    string
+	Params []string
+	Vars   map[string]expand.Variable
+	Funcs  map[string]*syntax.Stmt
+
+}// contains filtered or unexported fields
+
+type RunnerOption func(*Runner) error
+type StatHandlerFunc func(context.Context, string, bool) (fs.FileInfo, error)
+
+// mvdan.cc/sh/v3/pattern
+const (
+	Shortest Mode = 1 << iota
+	Filenames
+	EntireString
+	NoGlobCase
+	NoGlobStar
+	GlobLeadingDot
+	ExtendedOperators
+)
+func (*NegExtGlobError) Error() string
+func (SyntaxError) Error() string
+func (SyntaxError) Unwrap() error
+func HasMeta(string, Mode) bool
+func QuoteMeta(string, Mode) string
+func Regexp(string, Mode) (string, error)
+type Mode uint
+type NegExtGlobError struct{ Groups []NegExtGlobGroup }
+type NegExtGlobGroup struct{ Start, End int }
+type SyntaxError struct {
+
+}// contains filtered or unexported fields
+
+
+// mvdan.cc/sh/v3/shell
+func Expand(string, func(string) string) (string, error)
+func Fields(string, func(string) string) ([]string, error)
+
+// mvdan.cc/sh/v3/syntax
+const (
+	Add          = BinAritOperator(plus)
+	Sub          = BinAritOperator(minus)
+	Mul          = BinAritOperator(star)
+	Quo          = BinAritOperator(slash)
+	Rem          = BinAritOperator(perc)
+	Pow          = BinAritOperator(power)
+	Eql          = BinAritOperator(equal)
+	Gtr          = BinAritOperator(rdrOut)
+	Lss          = BinAritOperator(rdrIn)
+	Neq          = BinAritOperator(nequal)
+	Leq          = BinAritOperator(lequal)
+	Geq          = BinAritOperator(gequal)
+	And          = BinAritOperator(and)
+	Or           = BinAritOperator(or)
+	Xor          = BinAritOperator(caret)
+	Shr          = BinAritOperator(appOut)
+	Shl          = BinAritOperator(hdoc)
+	AndArit      = BinAritOperator(andAnd)
+	OrArit       = BinAritOperator(orOr)
+	XorBool      = BinAritOperator(dblCaret)
+	Comma        = BinAritOperator(comma)
+	TernQuest    = BinAritOperator(quest)
+	TernColon    = BinAritOperator(colon)
+	Assgn        = BinAritOperator(assgn)
+	AddAssgn     = BinAritOperator(addAssgn)
+	SubAssgn     = BinAritOperator(subAssgn)
+	MulAssgn     = BinAritOperator(mulAssgn)
+	QuoAssgn     = BinAritOperator(quoAssgn)
+	RemAssgn     = BinAritOperator(remAssgn)
+	AndAssgn     = BinAritOperator(andAssgn)
+	OrAssgn      = BinAritOperator(orAssgn)
+	XorAssgn     = BinAritOperator(xorAssgn)
+	ShlAssgn     = BinAritOperator(shlAssgn)
+	ShrAssgn     = BinAritOperator(shrAssgn)
+	AndBoolAssgn = BinAritOperator(andBoolAssgn)
+	OrBoolAssgn  = BinAritOperator(orBoolAssgn)
+	XorBoolAssgn = BinAritOperator(xorBoolAssgn)
+	PowAssgn     = BinAritOperator(powAssgn)
+)
+const (
+	AlternateUnset = ParExpOperator(plus) + iota
+	AlternateUnsetOrNull
+	DefaultUnset
+	DefaultUnsetOrNull
+	ErrorUnset
+	ErrorUnsetOrNull
+	AssignUnset
+	AssignUnsetOrNull
+	RemSmallSuffix
+	RemLargeSuffix
+	RemSmallPrefix
+	RemLargePrefix
+	MatchEmpty
+	ArrayExclude
+	ArrayIntersect
+	UpperFirst
+	UpperAll
+	LowerFirst
+	LowerAll
+	OtherParamOps
+)
+const (
+	AndStmt = BinCmdOperator(andAnd) + iota
+	OrStmt
+	Pipe
+	PipeAll
+)
+const (
+	Break = CaseOperator(dblSemicolon) + iota
+	Fallthrough
+	Resume
+	ResumeKorn
+)
+const (
+	CmdIn = ProcOperator(cmdIn) + iota
+	CmdInTemp
+	CmdOut
+)
+const (
+	GlobZeroOrOne = GlobOperator(globQuest) + iota
+	GlobZeroOrMore
+	GlobOneOrMore
+	GlobOne
+	GlobExcept
+)
+const (
+	LangBash LangVariant = 1 << iota
+	LangPOSIX
+	LangMirBSDKorn
+	LangBats
+	LangZsh
+	LangAuto LangVariant = 1 << langResolvedVariantsCount
+)
+const (
+	NamesPrefix      = ParNamesOperator(star)
+	NamesPrefixWords = ParNamesOperator(at)
+)
+const (
+	Not = UnAritOperator(exclMark) + iota
+	BitNegation
+	Inc
+	Dec
+	Plus  = UnAritOperator(plus)
+	Minus = UnAritOperator(minus)
+)
+const (
+	OptUnset OptState = iota
+	OptOn
+	OptOff
+)
+const (
+	RdrOut = RedirOperator(rdrOut) + iota
+	AppOut
+	RdrIn
+	RdrInOut
+	DplIn
+	DplOut
+	RdrClob
+	AppClob
+	Hdoc
+	DashHdoc
+	WordHdoc
+	RdrAll
+	RdrAllClob
+	AppAll
+	AppAllClob
+	ClbOut = RdrClob
+)
+const (
+	TsExists = UnTestOperator(tsExists) + iota
+	TsRegFile
+	TsDirect
+	TsCharSp
+	TsBlckSp
+	TsNmPipe
+	TsSocket
+	TsSmbLink
+	TsSticky
+	TsGIDSet
+	TsUIDSet
+	TsGrpOwn
+	TsUsrOwn
+	TsModif
+	TsRead
+	TsWrite
+	TsExec
+	TsNoEmpty
+	TsFdTerm
+	TsEmpStr
+	TsNempStr
+	TsOptSet
+	TsVarSet
+	TsRefVar
+	TsNot   = UnTestOperator(exclMark)
+	TsParen = UnTestOperator(leftParen)
+)
+const (
+	TsReMatch = BinTestOperator(tsReMatch) + iota
+	TsNewer
+	TsOlder
+	TsDevIno
+	TsEql
+	TsNeq
+	TsLeq
+	TsGeq
+	TsLss
+	TsGtr
+	AndTest      = BinTestOperator(andAnd)
+	OrTest       = BinTestOperator(orOr)
+	TsMatchShort = BinTestOperator(assgn)
+	TsMatch      = BinTestOperator(equal)
+	TsNoMatch    = BinTestOperator(nequal)
+	TsBefore     = BinTestOperator(rdrIn)
+	TsAfter      = BinTestOperator(rdrOut)
+)
+func (*ArithmCmd) End() Pos
+func (*ArithmCmd) Pos() Pos
+func (*ArithmExp) End() Pos
+func (*ArithmExp) Pos() Pos
+func (*ArrayElem) End() Pos
+func (*ArrayElem) Pos() Pos
+func (*ArrayExpr) End() Pos
+func (*ArrayExpr) Pos() Pos
+func (*Assign) End() Pos
+func (*Assign) Pos() Pos
+func (*BinAritOperator) UnmarshalText([]byte) error
+func (*BinCmdOperator) UnmarshalText([]byte) error
+func (*BinTestOperator) UnmarshalText([]byte) error
+func (*BinaryArithm) End() Pos
+func (*BinaryArithm) Pos() Pos
+func (*BinaryCmd) End() Pos
+func (*BinaryCmd) Pos() Pos
+func (*BinaryTest) End() Pos
+func (*BinaryTest) Pos() Pos
+func (*Block) End() Pos
+func (*Block) Pos() Pos
+func (*BraceExp) End() Pos
+func (*BraceExp) Pos() Pos
+func (*CStyleLoop) End() Pos
+func (*CStyleLoop) Pos() Pos
+func (*CallExpr) End() Pos
+func (*CallExpr) Pos() Pos
+func (*CaseClause) End() Pos
+func (*CaseClause) Pos() Pos
+func (*CaseItem) End() Pos
+func (*CaseItem) Pos() Pos
+func (*CaseOperator) UnmarshalText([]byte) error
+func (*CmdSubst) End() Pos
+func (*CmdSubst) Pos() Pos
+func (*Comment) End() Pos
+func (*Comment) Pos() Pos
+func (*CoprocClause) End() Pos
+func (*CoprocClause) Pos() Pos
+func (*DblQuoted) End() Pos
+func (*DblQuoted) Pos() Pos
+func (*DeclClause) End() Pos
+func (*DeclClause) Pos() Pos
+func (*ExtGlob) End() Pos
+func (*ExtGlob) Pos() Pos
+func (*File) End() Pos
+func (*File) Pos() Pos
+func (*FlagsArithm) End() Pos
+func (*FlagsArithm) Pos() Pos
+func (*ForClause) End() Pos
+func (*ForClause) Pos() Pos
+func (*FuncDecl) End() Pos
+func (*FuncDecl) Pos() Pos
+func (*GlobOperator) UnmarshalText([]byte) error
+func (*IfClause) End() Pos
+func (*IfClause) Pos() Pos
+func (*LangVariant) Set(string) error
+func (*LetClause) End() Pos
+func (*LetClause) Pos() Pos
+func (*Lit) End() Pos
+func (*Lit) Pos() Pos
+func (*ParExpOperator) UnmarshalText([]byte) error
+func (*ParNamesOperator) UnmarshalText([]byte) error
+func (*ParamExp) End() Pos
+func (*ParamExp) Pos() Pos
+func (*ParenArithm) End() Pos
+func (*ParenArithm) Pos() Pos
+func (*ParenTest) End() Pos
+func (*ParenTest) Pos() Pos
+func (*Parser) Arithmetic(io.Reader) (ArithmExpr, error)
+func (*Parser) Document(io.Reader) (*Word, error)
+func (*Parser) Incomplete() bool
+func (*Parser) Interactive(io.Reader, func([]*Stmt) bool) error
+func (*Parser) InteractiveSeq(io.Reader) iter.Seq2[[]*Stmt, error]
+func (*Parser) Parse(io.Reader, string) (*File, error)
+func (*Parser) Stmts(io.Reader, func(*Stmt) bool) error
+func (*Parser) StmtsSeq(io.Reader) iter.Seq2[*Stmt, error]
+func (*Parser) Words(io.Reader, func(*Word) bool) error
+func (*Parser) WordsSeq(io.Reader) iter.Seq2[*Word, error]
+func (*Printer) Print(io.Writer, Node) error
+func (*ProcOperator) UnmarshalText([]byte) error
+func (*ProcSubst) End() Pos
+func (*ProcSubst) Pos() Pos
+func (*RedirOperator) UnmarshalText([]byte) error
+func (*Redirect) End() Pos
+func (*Redirect) Pos() Pos
+func (*SglQuoted) End() Pos
+func (*SglQuoted) Pos() Pos
+func (*Stmt) End() Pos
+func (*Stmt) Pos() Pos
+func (*Subshell) End() Pos
+func (*Subshell) Pos() Pos
+func (*TestClause) End() Pos
+func (*TestClause) Pos() Pos
+func (*TestDecl) End() Pos
+func (*TestDecl) Pos() Pos
+func (*TimeClause) End() Pos
+func (*TimeClause) Pos() Pos
+func (*UnAritOperator) UnmarshalText([]byte) error
+func (*UnTestOperator) UnmarshalText([]byte) error
+func (*UnaryArithm) End() Pos
+func (*UnaryArithm) Pos() Pos
+func (*UnaryTest) End() Pos
+func (*UnaryTest) Pos() Pos
+func (*WhileClause) End() Pos
+func (*WhileClause) Pos() Pos
+func (*Word) End() Pos
+func (*Word) Lit() string
+func (*Word) Pos() Pos
+func (*WordIter) End() Pos
+func (*WordIter) Pos() Pos
+func (BinAritOperator) String() string
+func (BinCmdOperator) String() string
+func (BinTestOperator) String() string
+func (CaseOperator) String() string
+func (GlobOperator) String() string
+func (LangError) Error() string
+func (LangVariant) String() string
+func (ParExpOperator) String() string
+func (ParNamesOperator) String() string
+func (ParseDepthError) Error() string
+func (ParseError) Error() string
+func (Pos) After(Pos) bool
+func (Pos) Col() uint
+func (Pos) IsRecovered() bool
+func (Pos) IsValid() bool
+func (Pos) Line() uint
+func (Pos) Offset() uint
+func (Pos) String() string
+func (ProcOperator) String() string
+func (QuoteError) Error() string
+func (RedirOperator) String() string
+func (UnAritOperator) String() string
+func (UnTestOperator) String() string
+func BinaryNextLine(bool) PrinterOption
+func DebugPrint(io.Writer, Node) error
+func FunctionNextLine(bool) PrinterOption
+func Indent(uint) PrinterOption
+func IsIncomplete(error) bool
+func IsKeyword(string) bool
+func KeepComments(bool) ParserOption
+func KeepPadding(bool) PrinterOption
+func Minify(bool) PrinterOption
+func NewParser(...ParserOption) *Parser
+func NewPos(uint, uint, uint) Pos
+func NewPrinter(...PrinterOption) *Printer
+func ParseNestingLimit(int) ParserOption
+func Preorder(Node) iter.Seq[Node]
+func Quote(string, LangVariant) (string, error)
+func RecoverErrors(int) ParserOption
+func Simplify(Node) bool
+func SingleLine(bool) PrinterOption
+func SpaceRedirects(bool) PrinterOption
+func SplitBraces(*Word) bool
+func StopAt(string) ParserOption
+func SwitchCaseIndent(bool) PrinterOption
+func ValidName(string) bool
+func Variant(LangVariant) ParserOption
+func Walk(Node, func(Node) bool)
+type ArithmCmd struct {
+	Left, Right Pos
+	Unsigned    bool
+	X           ArithmExpr
+}
+type ArithmExp struct {
+	Left, Right Pos
+	Bracket     bool
+	Unsigned    bool
+	X           ArithmExpr
+}
+type ArithmExpr interface {
+	Node
+
+}// contains filtered or unexported methods
+
+type ArrayElem struct {
+	Index    ArithmExpr
+	Value    *Word
+	Comments []Comment
+}
+type ArrayExpr struct {
+	Lparen, Rparen Pos
+	Elems          []*ArrayElem
+	Last           []Comment
+}
+type Assign struct {
+	Append bool
+	Naked  bool
+	Name   *Lit
+	Index  ArithmExpr
+	Value  *Word
+	Array  *ArrayExpr
+}
+type BinAritOperator token
+type BinCmdOperator token
+type BinTestOperator token
+type BinaryArithm struct {
+	OpPos Pos
+	Op    BinAritOperator
+	X, Y  ArithmExpr
+}
+type BinaryCmd struct {
+	OpPos Pos
+	Op    BinCmdOperator
+	X, Y  *Stmt
+}
+type BinaryTest struct {
+	OpPos Pos
+	Op    BinTestOperator
+	X, Y  TestExpr
+}
+type Block struct {
+	Lbrace, Rbrace Pos
+	Stmts          []*Stmt
+	Last           []Comment
+}
+type BraceExp struct {
+	Sequence bool
+	Elems    []*Word
+}
+type CStyleLoop struct {
+	Lparen, Rparen   Pos
+	Init, Cond, Post ArithmExpr
+}
+type CallExpr struct {
+	Assigns []*Assign
+	Args    []*Word
+}
+type CaseClause struct {
+	Case, In, Esac Pos
+	Braces         bool
+	Word           *Word
+	Items          []*CaseItem
+	Last           []Comment
+}
+type CaseItem struct {
+	Op       CaseOperator
+	OpPos    Pos
+	Comments []Comment
+	Patterns []*Word
+	Stmts    []*Stmt
+	Last     []Comment
+}
+type CaseOperator token
+type CmdSubst struct {
+	Left, Right Pos
+	Stmts       []*Stmt
+	Last        []Comment
+	Backquotes  bool
+	TempFile    bool
+	ReplyVar    bool
+}
+type Command interface {
+	Node
+
+}// contains filtered or unexported methods
+
+type Comment struct {
+	Hash Pos
+	Text string
+}
+type CoprocClause struct {
+	Coproc Pos
+	Name   *Word
+	Stmt   *Stmt
+}
+type DblQuoted struct {
+	Left, Right Pos
+	Dollar      bool
+	Parts       []WordPart
+}
+type DeclClause struct {
+	Variant *Lit
+	Args    []*Assign
+}
+type Expansion struct {
+	Op   ParExpOperator
+	Word *Word
+}
+type ExtGlob struct {
+	OpPos   Pos
+	Op      GlobOperator
+	Pattern *Lit
+}
+type File struct {
+	Name  string
+	Stmts []*Stmt
+	Last  []Comment
+}
+type FlagsArithm struct {
+	Flags *Lit
+	X     ArithmExpr
+}
+type ForClause struct {
+	ForPos, DoPos, DonePos Pos
+	Select                 bool
+	Braces                 bool
+	Loop                   Loop
+	Do                     []*Stmt
+	DoLast                 []Comment
+}
+type FuncDecl struct {
+	Position Pos
+	RsrvWord bool
+	Parens   bool
+	Name     *Lit
+	Names    []*Lit
+	Body     *Stmt
+}
+type GlobOperator token
+type IfClause struct {
+	Position Pos
+	ThenPos  Pos
+	FiPos    Pos
+	Cond     []*Stmt
+	CondLast []Comment
+	Then     []*Stmt
+	ThenLast []Comment
+	Else     *IfClause
+	Last     []Comment
+}
+type LangError struct {
+	Filename string
+	Pos      Pos
+	Feature  string
+	Langs    []LangVariant
+	LangUsed LangVariant
+}
+type LangVariant int
+type LetClause struct {
+	Let   Pos
+	Exprs []ArithmExpr
+}
+type Lit struct {
+	ValuePos, ValueEnd Pos
+	Value              string
+}
+type Loop interface {
+	Node
+
+}// contains filtered or unexported methods
+
+type Node interface {
+	Pos() Pos
+	End() Pos
+}
+type OptState uint8
+type ParExpOperator token
+type ParNamesOperator token
+type ParamExp struct {
+	Dollar, Rbrace Pos
+	Short          bool
+	Flags          *Lit
+	Excl           bool
+	Length         bool
+	Width          bool
+	IsSet          bool
+	Split          OptState
+	GlobSubst      OptState
+	RcExpand       OptState
+	Param          *Lit
+	NestedParam    WordPart
+	Index          ArithmExpr
+	Modifiers      []*Lit
+	Slice          *Slice
+	Repl           *Replace
+	Names          ParNamesOperator
+	Exp            *Expansion
+}
+type ParenArithm struct {
+	Lparen, Rparen Pos
+	X              ArithmExpr
+}
+type ParenTest struct {
+	Lparen, Rparen Pos
+	X              TestExpr
+}
+type ParseDepthError struct {
+	MaxDepth int
+	Depth    int
+}
+type ParseError struct {
+	Filename   string
+	Pos        Pos
+	Text       string
+	Incomplete bool
+}
+type Parser struct {
+
+}// contains filtered or unexported fields
+
+type ParserOption func(*Parser)
+type Pos struct {
+
+}// contains filtered or unexported fields
+
+type Printer struct {
+
+}// contains filtered or unexported fields
+
+type PrinterOption func(*Printer)
+type ProcOperator token
+type ProcSubst struct {
+	OpPos, Rparen Pos
+	Op            ProcOperator
+	Stmts         []*Stmt
+	Last          []Comment
+}
+type QuoteError struct {
+	ByteOffset int
+	Message    string
+}
+type RedirOperator token
+type Redirect struct {
+	OpPos    Pos
+	ClosePos Pos
+	Op       RedirOperator
+	N        *Lit
+	Word     *Word
+	Hdoc     *Word
+}
+type Replace struct {
+	All        bool
+	Orig, With *Word
+}
+type SglQuoted struct {
+	Left, Right Pos
+	Dollar      bool
+	Value       string
+}
+type Slice struct{ Offset, Length ArithmExpr }
+type Stmt struct {
+	Comments   []Comment
+	Cmd        Command
+	Position   Pos
+	Semicolon  Pos
+	Negated    bool
+	Background bool
+	Coprocess  bool
+	Disown     bool
+	Redirs     []*Redirect
+}
+type Subshell struct {
+	Lparen, Rparen Pos
+	Stmts          []*Stmt
+	Last           []Comment
+}
+type TestClause struct {
+	Left, Right Pos
+	X           TestExpr
+}
+type TestDecl struct {
+	Position    Pos
+	Description *Word
+	Body        *Stmt
+}
+type TestExpr interface {
+	Node
+
+}// contains filtered or unexported methods
+
+type TimeClause struct {
+	Time        Pos
+	PosixFormat bool
+	Stmt        *Stmt
+}
+type UnAritOperator token
+type UnTestOperator token
+type UnaryArithm struct {
+	OpPos Pos
+	Op    UnAritOperator
+	Post  bool
+	X     ArithmExpr
+}
+type UnaryTest struct {
+	OpPos Pos
+	Op    UnTestOperator
+	X     TestExpr
+}
+type WhileClause struct {
+	WhilePos, DoPos, DonePos Pos
+	Until                    bool
+	Cond                     []*Stmt
+	CondLast                 []Comment
+	Do                       []*Stmt
+	DoLast                   []Comment
+}
+type Word struct{ Parts []WordPart }
+type WordIter struct {
+	Name  *Lit
+	InPos Pos
+	Items []*Word
+}
+type WordPart interface {
+	Node
+
+}// contains filtered or unexported methods
+
+
+// mvdan.cc/sh/v3/syntax/typedjson
+func (DecodeOptions) Decode(io.Reader) (syntax.Node, error)
+func (EncodeOptions) Encode(io.Writer, syntax.Node) error
+func Decode(io.Reader) (syntax.Node, error)
+func Encode(io.Writer, syntax.Node) error
+type DecodeOptions struct{}
+type EncodeOptions struct{ Indent string }

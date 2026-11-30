@@ -176,3 +176,18 @@ var _ fs.DirEntry = (*mockFileInfo)(nil)
 
 func (fi *mockFileInfo) Name() string      { return fi.name }
 func (fi *mockFileInfo) Type() fs.FileMode { return fi.typ }
+
+func TestZshLiteralDollarContinuation(t *testing.T) {
+	t.Parallel()
+	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
+	file, err := parser.Parse(strings.NewReader("echo \"$\\\n(printf fine)\""), "")
+	qt.Assert(t, qt.IsNil(err))
+	word := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1]
+	got, err := Literal(nil, word)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(got, "$(printf fine)"))
+	for _, part := range word.Parts[0].(*syntax.DblQuoted).Parts {
+		lit := part.(*syntax.Lit)
+		qt.Check(t, qt.IsFalse(strings.Contains(lit.Value, "\\\n")))
+	}
+}
