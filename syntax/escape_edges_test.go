@@ -190,3 +190,21 @@ func TestSplitArithmeticLookaheadReader(t *testing.T) {
 		})
 	}
 }
+
+func TestContinuedOpenerReview(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		source, wantErr string
+		lang            LangVariant
+	}{
+		{"printf '<%s>\\n' \"$(\\\n(printf first # ))\n); printf second)\"", "not a valid arithmetic operator", LangBash},
+		{"cat <<''$[1]\nbody\n$[1]\n", "expansions not allowed in heredoc words", LangZsh},
+		{"cat <<''$\\\n[1]\nbody\n$[1]\n", "expansions not allowed in heredoc words", LangZsh},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			_, err := NewParser(Variant(tc.lang)).Parse(newStrictReader(tc.source), "")
+			qt.Assert(t, qt.IsNotNil(err))
+			qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), tc.wantErr)))
+		})
+	}
+}
