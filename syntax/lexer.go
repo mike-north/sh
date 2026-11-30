@@ -167,6 +167,9 @@ func (p *Parser) fill() (n int) {
 		// If we decided to stop for any reason, do not bother reading either.
 		return 0
 	}
+	if source := p.zshSubSource; source != nil {
+		source.bytes = source.through(p, p.offs+int64(p.bsp))
+	}
 	p.offs += int64(p.bsp)
 	left := len(p.bs) - int(p.bsp)
 	copy(p.readBuf[:left], p.readBuf[p.bsp:])
@@ -201,7 +204,7 @@ readAgain:
 
 func (p *Parser) nextKeepSpaces() {
 	r := p.r
-	if p.quote != hdocBody && p.quote != hdocBodyTabs {
+	if p.quote != hdocBody && p.quote != hdocBodyTabs && p.quote != zshSubPattern {
 		// Heredocs handle escaped newlines in a special way, but others do not.
 		for r == escNewl {
 			r = p.rune()
@@ -211,6 +214,17 @@ func (p *Parser) nextKeepSpaces() {
 	switch p.quote {
 	case runeByRune:
 		p.tok = illegalTok
+	case zshSubPattern:
+		switch r {
+		case '`', '"', '$', '\'':
+			p.tok = p.regToken(r)
+		default:
+			if p.zshSubDelimiter(r) {
+				p.tok = p.arithmToken(r)
+			} else {
+				p.advanceLitZshSubPattern(r)
+			}
+		}
 	case dblQuotes:
 		switch r {
 		case '`', '"', '$':
@@ -1017,6 +1031,60 @@ func (p *Parser) endLit() (s string) {
 	}
 	p.litBs = nil
 	return s
+}
+
+// zshSubSource collects the bytes of one pattern across buffer refills.
+type zshSubSource struct {
+	start int64
+	bytes []byte
+}
+
+func (s *zshSubSource) through(p *Parser, end int64) []byte {
+	collected := s.start + int64(len(s.bytes))
+	start := max(collected, p.offs)
+	if start >= end {
+		return s.bytes[:max(0, end-s.start)]
+	}
+	return append(s.bytes, p.bs[start-p.offs:end-p.offs]...)
+}
+
+// zshSubDelimiter reports whether r closes a flagged subscript argument.
+func (p *Parser) zshSubDelimiter(r rune) bool {
+	return p.zshSubBrackets == 0 && (r == ',' || r == ']')
+}
+
+func (p *Parser) advanceLitZshSubPattern(r rune) {
+	if r == escNewl {
+		// The lexer reports an escaped newline at the byte after its backslash.
+		p.pos = posAddCol(p.pos, -1)
+	}
+	p.newLit(r)
+loop:
+	for r != runeEOF {
+		switch r {
+		case '\\':
+			p.rune()
+		case escNewl:
+			if p.w == 2 {
+				p.litBs = append(p.litBs, '\\', '\r', '\n')
+			} else {
+				p.litBs = append(p.litBs, '\\', '\n')
+			}
+		case '[':
+			p.zshSubBrackets++
+		case ']', ',':
+			if p.zshSubDelimiter(r) {
+				break loop
+			}
+			if r == ']' {
+				p.zshSubBrackets--
+			}
+		case '`', '"', '$', '\'':
+			break loop
+		}
+		r = p.rune()
+	}
+	p.tok, p.val = _Lit, p.endLit()
 }
 
 func (p *Parser) isLitRedir() bool {

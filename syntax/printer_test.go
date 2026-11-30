@@ -6,11 +6,14 @@ package syntax
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestPrintFiles(t *testing.T) {
@@ -1427,40 +1430,45 @@ func TestKeepPaddingRepeated(t *testing.T) {
 func TestZshReverseSubscript(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		expr    string
-		wantErr string
-		first   string
-		outer   string
-		printed string
+		expr     string
+		kinds    string
+		parts    []string
+		rangeEnd string
 	}{
-		{expr: "${a[(r)${b[1]}]}", first: "${b[1", outer: "${a[(r)${b[1]}"},
-		{expr: "${a[(r)foo[ab]]}", wantErr: "not a valid parameter expansion operator"},
-		{expr: "${a[(r)$(printf a,b)]}", wantErr: "without matching"},
-		{expr: "${a[(r)foo*]}", first: "foo*"},
-		{expr: "${a[(r)foo[0-9]]}", wantErr: "not a valid parameter expansion operator"},
-		{expr: "${a[(r)$needle]}", first: "$needle"},
-		{expr: `${a[(r)"a]b"]}`, wantErr: "cannot be followed by a word"},
-		{expr: "${a[(r)'a,b']}", wantErr: "without closing quote"},
-		{expr: `${a[(r)a\,b]}`, first: `a\`, printed: `${a[(r)a\\,b]}`},
-		{expr: "${a[(I)x,(I)y]}", first: "x"},
-		{expr: "${a[(r)x,5]}", first: "x"},
-		{expr: "${a[(r)$(printf foo)]}", first: "$(printf foo)"},
-		{expr: "${a[(r)foo[[:alpha:]]]}", wantErr: "not a valid parameter expansion operator"},
-		{expr: "${a[(r)foo", wantErr: "reached EOF without matching"},
-		{expr: "${a[(r)$((1, 2))]}", wantErr: "without matching"},
-		{expr: "${a[(r)`printf a,b`]}", wantErr: "without closing quote"},
-		{expr: "${a[(r)[${b[1]},]]}", first: "[${b[1", outer: "${a[(r)[${b[1]}"},
-		{expr: "${a[(r)(foo?|bar)#~^foo7]}", first: "(foo?|bar)#~^foo7"},
-		{expr: "${a[(r)café$needle]}", first: "café$needle"},
-		{expr: `"${a[(r)"a]b"]}"`, wantErr: "cannot be followed by a word"},
+		{"${a[(r)${b[1]}]}", "P", []string{"${b[1]}"}, ""},
+		{"${a[(r)foo[ab]]}", "L", []string{"foo[ab]"}, ""},
+		{"${a[(r)$(printf a,b)]}", "C", []string{"$(printf a,b)"}, ""},
+		{"${a[(r)foo*]}", "L", []string{"foo*"}, ""},
+		{"${a[(r)foo[0-9]]}", "L", []string{"foo[0-9]"}, ""},
+		{"${a[(r)$needle]}", "P", []string{"$needle"}, ""},
+		{"${a[(r)\"a]b\"]}", "D", []string{"\"a]b\""}, ""},
+		{"${a[(r)'a,b']}", "S", []string{"'a,b'"}, ""},
+		{"${a[(r)a\\,b]}", "L", []string{"a\\,b"}, ""},
+		{"${a[(I)x,(I)y]}", "L", []string{"x"}, "(I)y"},
+		{"${a[(r)x,5]}", "L", []string{"x"}, "5"},
+		{"${a[(r)$(printf foo)]}", "C", []string{"$(printf foo)"}, ""},
+		{"${a[(r)foo[[:alpha:]]]}", "L", []string{"foo[[:alpha:]]"}, ""},
+		{"${a[(r)foo", "", nil, ""},
+		{"${a[(r)$((1, 2))]}", "A", []string{"$((1, 2))"}, ""},
+		{"${a[(r)`printf a,b`]}", "C", []string{"`printf a,b`"}, ""},
+		{"${a[(r)[${b[1]},]]}", "LPL", []string{"[", "${b[1]}", ",]"}, ""},
+		{"${a[(r)(foo?|bar)#~^foo7]}", "L", []string{"(foo?|bar)#~^foo7"}, ""},
+		{"${a[(r)café$needle]}", "LP", []string{"café", "$needle"}, ""},
+		{"\"${a[(r)\"a]b\"]}\"", "D", []string{"\"a]b\""}, ""},
+		{"${a[(r)$((1+2))]}", "A", []string{"$((1+2))"}, ""},
+		{"${a[(r)$(printf\t  foo )]}", "C", []string{"$(printf\t  foo )"}, ""},
+		{"${a[(r)\\\nfoo]}", "L", []string{"\\\nfoo"}, ""},
+		{"${a[(r)[${b[(r)*]},]]}", "LPL", []string{"[", "${b[(r)*]}", ",]"}, ""},
+		{"${a[(r)]}", "", []string{}, ""},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
 			const prefix = "echo "
 			source := prefix + tc.expr + "\n"
-			file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("parse error = %v, want %q", err, tc.wantErr)
+			parser := NewParser(Variant(LangZsh))
+			file, err := parser.Parse(iotest.OneByteReader(strings.NewReader(source)), "")
+			if tc.parts == nil {
+				if err == nil || !strings.Contains(err.Error(), "reached EOF without matching") {
+					t.Fatalf("parse error = %v, want an unclosed subscript error", err)
 				}
 				return
 			}
@@ -1469,37 +1477,90 @@ func TestZshReverseSubscript(t *testing.T) {
 			}
 
 			var outer *ParamExp
-			var flag *FlagsArithm
+			var calls []string
 			Walk(file, func(node Node) bool {
 				switch node := node.(type) {
+				case *CallExpr:
+					calls = append(calls, node.Args[0].Lit())
 				case *ParamExp:
 					if outer == nil {
 						outer = node
 					}
-				case *FlagsArithm:
-					if flag == nil {
-						flag = node
-					}
 				}
 				return true
 			})
-			if outer == nil || flag == nil {
-				t.Fatalf("missing parameter expansion or subscript flags")
+			span := func(node Node) string {
+				return source[node.Pos().Offset():node.End().Offset()]
 			}
-			wantOuter := cmp.Or(tc.outer, tc.expr)
-			if got := source[outer.Pos().Offset():outer.End().Offset()]; got != wantOuter {
-				t.Errorf("outer parameter expansion span = %q, want %q", got, wantOuter)
+			if outer == nil {
+				t.Fatal("missing parameter expansion")
 			}
-			word, ok := flag.X.(*Word)
-			if !ok || len(word.Parts) != 1 {
-				t.Fatalf("pattern = %#v, want a one-part word", flag.X)
+			wantExpr := strings.TrimPrefix(strings.TrimSuffix(tc.expr, "\""), "\"")
+			if got := span(outer); got != wantExpr {
+				t.Errorf("outer parameter expansion span = %q, want %q", got, wantExpr)
 			}
-			lit, ok := word.Parts[0].(*Lit)
-			if !ok || lit.Value != tc.first {
-				t.Fatalf("pattern part = %#v, want literal %q", word.Parts[0], tc.first)
+			wantIndex := wantExpr[strings.IndexByte(wantExpr, '[')+1 : len(wantExpr)-2]
+			if got := span(outer.Index); got != wantIndex {
+				t.Errorf("index span = %q, want %q", got, wantIndex)
 			}
-			if got := source[word.Pos().Offset():flag.End().Offset()]; got != tc.first {
-				t.Errorf("pattern span = %q, want %q", got, tc.first)
+			first := outer.Index
+			if tc.rangeEnd != "" {
+				comma, ok := outer.Index.(*BinaryArithm)
+				if !ok || comma.Op != Comma || span(comma.Y) != tc.rangeEnd {
+					t.Fatalf("index = %#v, want range ending in %q", outer.Index, tc.rangeEnd)
+				}
+				first = comma.X
+				if strings.HasPrefix(tc.rangeEnd, "(") {
+					if _, ok := comma.Y.(*FlagsArithm); !ok {
+						t.Fatalf("range end = %T, want flags", comma.Y)
+					}
+				}
+			}
+			flag, ok := first.(*FlagsArithm)
+			if !ok {
+				t.Fatalf("index operand = %T, want flags", first)
+			}
+			if len(tc.parts) == 0 {
+				if flag.X != nil {
+					t.Fatalf("pattern = %T, want nil", flag.X)
+				}
+			} else {
+				word, ok := flag.X.(*Word)
+				if !ok || len(word.Parts) != len(tc.parts) {
+					t.Fatalf("pattern = %#v, want %d word parts", flag.X, len(tc.parts))
+				}
+				if got, want := span(word), strings.Join(tc.parts, ""); got != want {
+					t.Errorf("pattern span = %q, want %q", got, want)
+				}
+				start := flag.Flags.End().Offset() + 1 // skip the closing parenthesis
+				for i, part := range word.Parts {
+					var kind byte
+					switch part := part.(type) {
+					case *Lit:
+						kind = 'L'
+						if part.Value != tc.parts[i] {
+							t.Errorf("part %d literal value = %q, want %q", i, part.Value, tc.parts[i])
+						}
+					case *ParamExp:
+						kind = 'P'
+					case *CmdSubst:
+						kind = 'C'
+					case *ArithmExp:
+						kind = 'A'
+					case *SglQuoted:
+						kind = 'S'
+					case *DblQuoted:
+						kind = 'D'
+					}
+					end := start + uint(len(tc.parts[i]))
+					if kind != tc.kinds[i] || part.Pos().Offset() != start || part.End().Offset() != end {
+						t.Errorf("part %d = %T at [%d,%d), want kind %c at [%d,%d)", i, part, part.Pos().Offset(), part.End().Offset(), tc.kinds[i], start, end)
+					}
+					start = end
+				}
+			}
+			if strings.Contains(tc.kinds, "C") && !slices.Equal(calls, []string{"echo", "printf"}) {
+				t.Errorf("Walk saw commands %q, want echo and printf", calls)
 			}
 
 			for _, padding := range []bool{false, true} {
@@ -1507,11 +1568,48 @@ func TestZshReverseSubscript(t *testing.T) {
 				if err := NewPrinter(KeepPadding(padding)).Print(&out, file); err != nil {
 					t.Fatal(err)
 				}
-				want := prefix + cmp.Or(tc.printed, tc.expr) + "\n"
-				if got := out.String(); got != want {
-					t.Errorf("KeepPadding(%t): got %q, want %q", padding, got, want)
+				if got := out.String(); got != source {
+					t.Errorf("KeepPadding(%t): got %q, want %q", padding, got, source)
 				}
 			}
 		})
+	}
+}
+
+func TestZshReverseSubscriptBudget(t *testing.T) {
+	t.Parallel()
+	parser := NewParser(Variant(LangZsh), ParseNestingLimit(32), RecoverErrors(10))
+	input := "echo " + strings.Repeat("${a[(r)", 64) + "$(printf foo)" + strings.Repeat("]}", 64)
+	file, err := parser.Parse(strings.NewReader(input), "")
+	var depth ParseDepthError
+	if file != nil || !errors.As(err, &depth) || depth.MaxDepth != 32 || depth.Depth != 33 {
+		t.Fatalf("file = %v, error = %v, want typed nesting refusal at depth 33", file, err)
+	}
+	if _, err := parser.Parse(strings.NewReader("echo ${a[(r)$(printf foo)]}"), ""); err != nil {
+		t.Fatalf("parser reuse after refusal: %v", err)
+	}
+}
+
+func TestZshReverseSubscriptEdited(t *testing.T) {
+	t.Parallel()
+	const source = "echo ${a[(r)$(printf   foo)]}\n"
+	file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	Walk(file, func(node Node) bool {
+		if call, ok := node.(*CallExpr); ok && call.Args[0].Lit() == "printf" {
+			call.Args[1].Parts[0].(*Lit).Value = "bar"
+		}
+		return true
+	})
+	for _, padding := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := NewPrinter(KeepPadding(padding)).Print(&out, file); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.String(); !strings.Contains(got, "bar") || strings.Contains(got, "foo") {
+			t.Errorf("KeepPadding(%t) printed stale pattern: %q", padding, got)
+		}
 	}
 }

@@ -191,26 +191,9 @@ func TestForkZshPrefixOrder(t *testing.T) {
 	}
 }
 
-// Compatibility is not a fork requirement. The selected upstream representation
-// retains raw pattern text and cannot expose commands embedded in that text.
-func TestForkSelectedUpstreamLimits(t *testing.T) {
-	file := forkParse(t, "echo ${a[(r)foo*]}\n", syntax.Variant(syntax.LangZsh))
-	if got := forkPrint(t, file); got != "echo ${a[(r)foo*]}\n" {
-		t.Fatalf("pattern=%q", got)
-	}
-	file = forkParse(t, "echo ${a[(r)$(printf foo)]}\n", syntax.Variant(syntax.LangZsh))
-	var commands []string
-	syntax.Walk(file, func(n syntax.Node) bool {
-		if c, ok := n.(*syntax.CallExpr); ok && len(c.Args) > 0 {
-			commands = append(commands, c.Args[0].Lit())
-		}
-		return true
-	})
-	if !reflect.DeepEqual(commands, []string{"echo"}) {
-		t.Fatalf("selected traversal=%v", commands)
-	}
+func TestForkEOFBackslash(t *testing.T) {
 	// This records upstream spelling, not a claim of universal shell equivalence.
-	file = forkParse(t, "echo \\")
+	file := forkParse(t, "echo \\")
 	if got := forkPrint(t, file); got != "echo \\\\\n" {
 		t.Fatalf("EOF backslash=%q", got)
 	}

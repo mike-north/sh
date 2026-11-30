@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.14.4] - 2026-11-30
+
+- **syntax**
+  - Parse Zsh reverse-subscript patterns as words so substitutions are visible to AST walkers and glob patterns print unchanged - mike-north/sh-ast#90
+
 ## [3.14.2] - 2026-11-26
 
 - **syntax**

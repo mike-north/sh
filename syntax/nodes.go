@@ -845,13 +845,15 @@ type ParenArithm struct {
 func (p *ParenArithm) Pos() Pos { return p.Lparen }
 func (p *ParenArithm) End() Pos { return posAddCol(p.Rparen, 1) }
 
-// FlagsArithm represents zsh subscript flags attached to an arithmetic expression,
-// such as ${array[(flags)expr]}.
+// FlagsArithm represents Zsh subscript flags, such as ${array[(r)pattern]}.
+// For parsed subscripts, X is a [*Word] when a pattern is present.
 //
 // This node will only appear with [LangZsh].
 type FlagsArithm struct {
 	Flags *Lit
 	X     ArithmExpr
+
+	spelling *zshPatternSpelling
 }
 
 func (z *FlagsArithm) Pos() Pos { return posAddCol(z.Flags.Pos(), -1) }

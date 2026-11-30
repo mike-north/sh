@@ -546,8 +546,10 @@ type Parser struct {
 	// lastBquoteEsc is how many times the last backquote token was escaped
 	lastBquoteEsc int
 
-	rxOpenParens int
-	rxFirstPart  bool
+	rxOpenParens   int
+	rxFirstPart    bool
+	zshSubBrackets int
+	zshSubSource   *zshSubSource
 
 	accComs []Comment
 	curComs *[]Comment
@@ -725,6 +727,8 @@ const (
 	// paramExpArithm is a subscript like ${a[i]}, which can be a string key
 	// rather than an arithmetic expression when the array is associative.
 	paramExpArithm
+	// zshSubPattern is the pattern word after flags in a Zsh subscript.
+	zshSubPattern
 	// paramExpSlice is a slice like ${a:i:j}, which is always arithmetic.
 	paramExpSlice
 	paramExpRepl
@@ -732,7 +736,7 @@ const (
 	arrayElems
 
 	allKeepSpaces = runeByRune | paramExpRepl | dblQuotes | hdocBody |
-		hdocBodyTabs | paramExpRepl | paramExpExp
+		hdocBodyTabs | paramExpRepl | paramExpExp | zshSubPattern
 	allRegTokens = noState | unquotedWordCont | subCmd | subCmdBckquo | subCmdBraces |
 		hdocWord | switchCase | arrayElems | testExpr
 	allArithmExpr = arithmExpr | arithmExprLet | arithmExprCmd |
@@ -1898,17 +1902,35 @@ func (p *Parser) zshSubFlags() *FlagsArithm {
 		p.matchingErr(lparen, leftParen, rightParen)
 	}
 	zf.Flags = p.lit(p.pos, p.val)
+
+	// Only the outermost pattern needs to retain source spelling. Its span
+	// covers nested patterns, and capturing each one would duplicate input.
+	var source zshSubSource
+	capture := p.zshSubSource == nil && p.openBquotes == 0
+	if capture {
+		source.start = p.offs + int64(p.bsp)
+		p.zshSubSource = &source
+	}
+	recovered := p.recoveredErrors
 	p.rune()
-	// Lex the argument as a raw pattern, stopping at ',' or ']',
-	// since zsh treats it as a pattern rather than an arithmetic expression.
-	argPos := p.nextPos()
-	for p.newLit(p.r); p.r != runeEOF && p.r != ',' && p.r != ']'; p.rune() {
-	}
-	if val := p.endLit(); val != "" {
-		zf.X = p.wordOne(p.lit(argPos, val))
-	}
-	p.quote = old
+	// Nested parameter expansions can have their own flagged subscripts.
+	oldBrackets := p.zshSubBrackets
+	p.quote, p.zshSubBrackets = zshSubPattern, 0
 	p.next()
+	if word := p.getWord(); word != nil {
+		zf.X = word
+	}
+	p.quote, p.zshSubBrackets = old, oldBrackets
+	if capture {
+		p.zshSubSource = nil
+		if (p.tok == comma || p.tok == rightBrack) && p.recoveredErrors == recovered {
+			if word, ok := zf.X.(*Word); ok && int64(p.pos.Offset()) < offsetMax {
+				end := int64(p.pos.Offset())
+				raw := source.through(p, end)
+				zf.setPatternSpelling(word, string(raw))
+			}
+		}
+	}
 	return zf
 }
 

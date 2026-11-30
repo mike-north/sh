@@ -102,6 +102,19 @@ func FuzzParsePrint(f *testing.F) {
 		add(test.in, LangBash, test.stop)
 	}
 
+	for _, source := range []string{
+		"echo ${a[(r)${b[1]}]}",
+		"echo ${a[(r)[${b[(r)*]},]]}",
+		"echo ${a[(r)foo[[:alpha:]]]}",
+		"echo ${a[(r)$(printf a,b)]}",
+		"echo ${a[(r)$((1,2))]}",
+		"echo ${a[(r)`printf a,b`]}",
+		`echo ${a[(r)"a]b"]}`,
+		"echo ${a[(r)a\\,b]}",
+	} {
+		add(source, LangZsh, "")
+	}
+
 	f.Fuzz(func(t *testing.T,
 		src string,
 
