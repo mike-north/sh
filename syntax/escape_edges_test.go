@@ -60,6 +60,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"escaped CR in delimiter", "cat <<EOF\\\r\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
 		{"quoted CR in delimiter", "cat <<'EOF\r'\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
 		{"split parameter operator", "unset x; " + printf + "\"${x:\\\n-1}\"\n", "<1>\n", langResolvedVariants, ""},
+		{"continued arithmetic default", "x=23; " + printf + "$((${x:\\\n-1}+1))\n", "<24>\n", langResolvedVariants, ""},
 		{"continued parameter prefix", "x=abc; " + printf + "\"${\\\n#x}\"\n", "<3>\n", langResolvedVariants, ""},
 		{"continued parameter position", "x=ok; echo $\\\n{\\\nx}\n", "ok\n", langResolvedVariants, ""},
 	} {
@@ -319,6 +320,62 @@ func TestSplitArithmeticOpenersMatchCompactSuite(t *testing.T) {
 				check(tc.in)
 				check(tc.want)
 			}
+		})
+	}
+}
+
+const continuedInvalidArithmetic = "printf '<%s>\\n' $\\\n(\\\n(printf first))\n"
+
+func TestContinuedInvalidArithmetic(t *testing.T) {
+	t.Parallel()
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			p := NewParser(Variant(lang))
+			f, err := p.Parse(newStrictReader(continuedInvalidArithmetic), "")
+			// All four shells reject this arithmetic expression.
+			qt.Assert(t, qt.IsNil(err))
+			_, command := f.Stmts[0].Cmd.(*CallExpr).Args[2].Parts[0].(*CmdSubst)
+			qt.Check(t, qt.IsTrue(command))
+		})
+	}
+}
+
+const continuedSpecialLength = "set -- one two; false; printf '<%s>\\n' \"${#\\\n?\\\n}\"\n"
+
+func TestContinuedSpecialLength(t *testing.T) {
+	t.Parallel()
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			p := NewParser(Variant(lang))
+			f, err := p.Parse(iotest.OneByteReader(newStrictReader(continuedSpecialLength)), "")
+			qt.Assert(t, qt.IsNil(err))
+			pe := f.Stmts[2].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
+			// The shells interpret this as the length of the exit status.
+			qt.Check(t, qt.IsFalse(pe.Length))
+			qt.Check(t, qt.Equals(pe.Param.Value, "#"))
+		})
+	}
+}
+
+func deepSplitCommand(tildes int) string {
+	return "printf '<%s>\\n' $(\\\n(a=" + strings.Repeat("~", tildes) +
+		"1; printf %s \"$a\"); printf second)\n"
+}
+
+func TestSplitCommandDepthLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		limit, tildes int
+	}{
+		{"configured", 8, 8},
+		{"default", 0, maxNesting + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewParser(ParseNestingLimit(tc.limit))
+			_, err := p.Parse(newStrictReader(deepSplitCommand(tc.tildes)), "")
+			// Bash treats the tildes as one assignment value.
+			qt.Check(t, qt.IsNotNil(err))
 		})
 	}
 }
