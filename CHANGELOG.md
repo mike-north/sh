@@ -3,17 +3,20 @@
 ## [3.14.3] - 2026-11-29
 
 - **cmd/shfmt**
+  - Infer the heredoc dialect with `--from-json` when no dialect is selected
   - Report printer errors when formatting a decoded AST with `--from-json`
 - **syntax**
   - Add `Redirect.ClosePos` to report the position of a heredoc closing word
   - Add `PrinterVariant` to select the shell dialect for formatting heredoc delimiters
-  - Match heredoc delimiters only on complete logical lines, including inside backquotes
+  - Match heredoc delimiters on complete logical lines, including inside backquotes and after empty continuations in `<<-` bodies
   - Decode ANSI-C escapes in heredoc delimiters, including Unicode escapes as UTF-8, and report unsupported delimiters
   - Preserve heredoc delimiter words during simplification and derive closing lines from the printed openers using the shell dialect
   - Preserve vertical tabs and form feeds when printing quoted words and heredocs, and carriage returns in quoted data
+  - Preserve the final body bytes of POSIX and Zsh heredocs cut short at EOF
   - Keep a backslash at the end of a quoted closing word out of the next queued heredoc
 - **interp**
-  - End a heredoc body cut short in the middle of a line with a newline
+  - Preserve leading blank lines in tab-stripping heredocs
+  - End a heredoc body cut short in the middle of a line with a newline, as Bash does
 
 ## [3.14.2] - 2026-11-26
 
