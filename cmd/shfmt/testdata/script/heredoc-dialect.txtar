@@ -32,6 +32,10 @@ stdin zsh.json
 exec shfmt --from-json
 cmp stdout zsh.sh
 
+stdin zsh-leading-range.sh
+! exec shfmt -ln=zsh
+stderr 'invalid printed heredoc operator'
+
 -- posix.sh --
 cat <<$'X'
 body
@@ -41,4 +45,9 @@ printf 'after\n'
 cat <<x<1-2>
 body
 x<1-2>
+printf 'after\n'
+-- zsh-leading-range.sh --
+cat << <1-2>
+body
+<1-2>
 printf 'after\n'
