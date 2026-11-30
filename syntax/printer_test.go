@@ -67,6 +67,32 @@ func TestPrintHeredocDialect(t *testing.T) {
 	}
 }
 
+func TestPrintHeredocEOFByDialect(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, src, want string }{
+		{"ordinary", "cat <<'EOF'\nEOF\r\nlast", "cat <<'EOF'\nEOF\r\nlast\nEOF\n"},
+		{"tab stripping with a comment", "cat <<-'EOF' # comment\n\tEOF\r\nlast", "cat <<-'EOF' # comment\n\tEOF\r\n\tlast\nEOF\n"},
+	} {
+		for _, lang := range []LangVariant{LangBash, LangPOSIX, LangZsh} {
+			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+				t.Parallel()
+				parser := NewParser(Variant(lang), KeepComments(true))
+				printer := NewPrinter(PrinterVariant(lang))
+				f, err := parser.Parse(strings.NewReader(tc.src), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.IsFalse(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
+				var first, second strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+				qt.Check(t, qt.Equals(first.String(), tc.want))
+				f, err = parser.Parse(strings.NewReader(first.String()), "")
+				qt.Assert(t, qt.IsNil(err))
+				qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+				qt.Check(t, qt.Equals(second.String(), first.String()))
+			})
+		}
+	}
+}
+
 func TestPrintHeredocCutShortByBackquote(t *testing.T) {
 	t.Parallel()
 	const src = "printf \"<%s>\\n\" \"`cat <<'EOF'\nEOF\r\nlast`\"\n"
