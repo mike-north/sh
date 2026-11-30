@@ -21,6 +21,17 @@ stdin posix.json
 exec shfmt -ln=posix --from-json
 cmp stdout posix.sh
 
+stdin posix.json
+exec shfmt --from-json
+cmp stdout posix-wrong.sh
+
+stdin zsh.sh
+exec shfmt -ln=zsh --to-json
+cp stdout zsh.json
+stdin zsh.json
+! exec shfmt --from-json
+stderr 'printed heredoc delimiter must be a single word'
+
 -- posix.sh --
 cat <<$'X'
 body
@@ -30,4 +41,9 @@ printf 'after\n'
 cat <<x<1-2>
 body
 x<1-2>
+printf 'after\n'
+-- posix-wrong.sh --
+cat <<$'X'
+body
+X
 printf 'after\n'
