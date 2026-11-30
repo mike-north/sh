@@ -444,3 +444,23 @@ func TestSplitCommandDepthLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuedArithmeticOpeners(t *testing.T) {
+	t.Parallel()
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			p := NewParser(Variant(lang))
+			for _, opener := range []string{"$\\\n((", "$(\\\n(", "$\\\n(\\\n("} {
+				src := "echo " + opener + "1+2))"
+				f, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
+				qt.Assert(t, qt.IsNil(err))
+				part := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0]
+				// The parser currently treats all three forms as arithmetic.
+				_, arithmetic := part.(*ArithmExp)
+				qt.Check(t, qt.IsTrue(arithmetic))
+				qt.Check(t, qt.Equals(part.Pos(), NewPos(5, 1, 6)))
+				qt.Check(t, qt.Equals(part.End().Offset(), uint(len(src))))
+			}
+		})
+	}
+}
