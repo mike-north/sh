@@ -160,6 +160,28 @@ func TestANSIQuotedHeredocDelimiterLocale(t *testing.T) {
 	})
 }
 
+func TestQuotedHeredocMarkerBytesByDialect(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []LangVariant{LangBash, LangBats, LangPOSIX, LangMirBSDKorn, LangZsh} {
+		for _, marker := range []byte{0x01, 0x7f} {
+			t.Run(fmt.Sprintf("%s/%02x", lang, marker), func(t *testing.T) {
+				t.Parallel()
+				src := fmt.Sprintf("cat <<'%c'\nbody\n%c\n", marker, marker)
+				_, err := NewParser(Variant(lang)).Parse(strings.NewReader(src), "")
+				qt.Check(t, qt.ErrorMatches(err, ".*heredoc delimiter contains a Bash quoting byte"))
+
+				f := fullProg(&Stmt{
+					Cmd:    litCall("cat"),
+					Redirs: []*Redirect{{Op: Hdoc, Word: word(sglQuoted(string(marker))), Hdoc: litWord("body\n")}},
+				})
+				var out strings.Builder
+				err = NewPrinter(PrinterVariant(lang)).Print(&out, f)
+				qt.Check(t, qt.ErrorMatches(err, "heredoc delimiter contains a Bash quoting byte"))
+			})
+		}
+	}
+}
+
 func TestANSIQuotedHeredocDelimiterUnsafe(t *testing.T) {
 	t.Parallel()
 	// Bash 5.3 matches an exact tab-leading delimiter before stripping tabs.
