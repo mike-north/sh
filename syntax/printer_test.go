@@ -1470,6 +1470,7 @@ func TestZshReverseSubscript(t *testing.T) {
 		{"${a[(r)${b[1]}]}", "P", []string{"${b[1]}"}, "", ""},
 		{"${a[(r)foo[ab]]}", "L", []string{"foo[ab]"}, "", ""},
 		{"${a[(r)$(printf a,b)]}", "C", []string{"$(printf a,b)"}, "", ""},
+		{"${a[(r)>(cat)]}", "L", []string{">(cat)"}, "", ""},
 		{"${a[(r)foo*]}", "L", []string{"foo*"}, "", ""},
 		{"${a[(r)foo[0-9]]}", "L", []string{"foo[0-9]"}, "", ""},
 		{"${a[(r)$needle]}", "P", []string{"$needle"}, "", ""},
@@ -1625,6 +1626,21 @@ func TestZshReverseSubscript(t *testing.T) {
 				qt.Check(t, qt.CmpEquals(reparsed, file, cmpOpt),
 					qt.Commentf("KeepPadding(%t) printed %q", padding, printed))
 			}
+		})
+	}
+}
+
+func TestZshReverseSubscriptDelimited(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{
+		"echo ${a[(r)<(printf a,b)]}",
+		"echo ${a[(r)=(printf a,b)]}",
+		"echo ${a[(r)>(printf a,b)]}",
+		"echo ${a[(r)(foo,bar)]}",
+	} {
+		t.Run(source, func(t *testing.T) {
+			_, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
+			qt.Check(t, qt.ErrorMatches(err, "1:9: reached .+ without matching .+ with .+"))
 		})
 	}
 }
