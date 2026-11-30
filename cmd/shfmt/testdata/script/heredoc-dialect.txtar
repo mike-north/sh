@@ -1,0 +1,23 @@
+stdin posix.sh
+exec shfmt -ln=posix
+cmp stdout posix-wrong.sh
+
+stdin zsh.sh
+! exec shfmt -ln=zsh
+stderr 'printed heredoc delimiter must be a single word'
+
+-- posix.sh --
+cat <<$'X'
+body
+$X
+printf 'after\n'
+-- posix-wrong.sh --
+cat <<$'X'
+body
+X
+printf 'after\n'
+-- zsh.sh --
+cat <<x<1-2>
+body
+x<1-2>
+printf 'after\n'

@@ -37,6 +37,40 @@ func TestPrintLiteralVerticalTabAndFormFeed(t *testing.T) {
 	}
 }
 
+func TestPrintHeredocDialect(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		lang         LangVariant
+		word, closer string
+	}{
+		{LangPOSIX, `$'X'`, "X"},
+		{LangMirBSDKorn, `$'X'`, "X"},
+		{LangZsh, `x<1-2>`, "x<1-2>"},
+		{LangZsh, `x<1-2>$"Y"`, "x<1-2>$Y"},
+	} {
+		t.Run(tc.lang.String()+"/"+tc.word, func(t *testing.T) {
+			t.Parallel()
+			closer := tc.closer
+			if tc.lang == LangPOSIX {
+				closer = "$X"
+			}
+			src := "cat <<" + tc.word + "\nbody\n" + closer + "\nprintf 'after\\n'\n"
+			parser := NewParser(Variant(tc.lang))
+			f, err := parser.Parse(strings.NewReader(src), "")
+			qt.Assert(t, qt.IsNil(err))
+			var out strings.Builder
+			err = NewPrinter().Print(&out, f)
+			if tc.lang == LangZsh {
+				qt.Check(t, qt.ErrorMatches(err, "printed heredoc delimiter must be a single word"))
+				return
+			}
+			qt.Assert(t, qt.IsNil(err))
+			want := "cat <<" + tc.word + "\nbody\n" + tc.closer + "\nprintf 'after\\n'\n"
+			qt.Check(t, qt.Equals(out.String(), want))
+		})
+	}
+}
+
 func TestPrintFiles(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
