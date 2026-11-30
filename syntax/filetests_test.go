@@ -3328,6 +3328,19 @@ var fileTests = []fileTestCase{
 		langFile(arithmExp(litWord("1"))),
 	),
 	fileTest(
+		[]string{"echo $((foo) )"},
+		langFile(call(litWord("echo"), word(cmdSubst(stmt(subshell(litStmt("foo")))))), langResolvedVariants&^LangPOSIX),
+		printsAs("echo $( (foo) )"),
+	),
+	fileTest(
+		[]string{"echo $((echo a); (echo b))"},
+		langFile(call(litWord("echo"), word(cmdSubst(
+			stmt(subshell(litStmt("echo", "a"))),
+			stmt(subshell(litStmt("echo", "b"))),
+		))), langResolvedVariants&^LangPOSIX),
+		printsAs("echo $(\n\t(echo a)\n\t(echo b)\n)"),
+	),
+	fileTest(
 		[]string{"$((1 + 3))", "$((1+3))"},
 		langFile(arithmExp(&BinaryArithm{
 			Op: Add,

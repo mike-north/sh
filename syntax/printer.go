@@ -685,6 +685,12 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		if i+1 < len(wps) {
 			next = wps[i+1]
 		}
+		if i > 0 && literalDollarContinuation(wps[i-1], wp) {
+			// In Zsh double quotes, the continuation separates the dollar
+			// from an expansion opener. Preserve it even in single-line mode.
+			p.w.WriteString("\\\n")
+			p.advanceLine(wp.Pos().Line())
+		}
 		// Keep escaped newlines separating word parts when quoted.
 		// Note that those escaped newlines don't cause indentaiton.
 		// When not quoted, we strip them out consistently,
@@ -698,6 +704,16 @@ func (p *Printer) wordParts(wps []WordPart, quoted bool) {
 		p.wordPart(wp, next)
 		p.advanceLine(wp.End().Line())
 	}
+}
+
+func literalDollarContinuation(prev, next WordPart) bool {
+	dollar, ok := prev.(*Lit)
+	if !ok || dollar.Value != "$" {
+		return false
+	}
+	lit, ok := next.(*Lit)
+	return ok && dollar.End().Line() < lit.Pos().Line() &&
+		(strings.HasPrefix(lit.Value, "(") || strings.HasPrefix(lit.Value, "["))
 }
 
 func (p *Printer) wordPart(wp, next WordPart) {
@@ -1074,7 +1090,11 @@ func (p *Printer) unquotedWord(w *Word) {
 		case *SglQuoted:
 			p.writeLit(wp.Value)
 		case *DblQuoted:
-			p.wordParts(wp.Parts, true)
+			// A heredoc's closing delimiter contains the word's bytes
+			// after quote removal, including continuation removal.
+			for _, part := range wp.Parts {
+				p.wordPart(part, nil)
+			}
 		case *Lit:
 			// Quote removal must preserve the delimiter's literal VT and FF,
 			// just as writeLit preserves them in the opening word. Nested <<-

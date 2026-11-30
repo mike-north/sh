@@ -518,8 +518,8 @@ type Parser struct {
 	forbidNested   bool
 	zshParamQuoted bool
 
-	// Reuse split arithmetic decisions during lookahead and the actual parse.
-	splitArithm map[int64]arithmCloser
+	// Reuse opener decisions during speculative parsing and the actual parse.
+	dollarParenCommands map[int64]bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -618,7 +618,7 @@ func (p *Parser) reset() {
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
 	p.zshParamQuoted = false
-	p.splitArithm = nil
+	p.dollarParenCommands = nil
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1319,6 +1319,11 @@ func (p *Parser) wordPart() WordPart {
 		pe := p.paramExp()
 		if pe == nil { // was not actually a parameter expansion, like: "foo$"
 			l := p.lit(p.pos, "$")
+			if p.zshDoubleQuoted() && (p.r == '(' || p.r == '[') && p.nextPos().Line() > p.pos.Line() {
+				// Keep the continuation between the literal parts so the
+				// printer can reproduce it without adding it to the value.
+				l.ValueEnd = posAddCol(p.pos, 1)
+			}
 			p.next()
 			return l
 		}

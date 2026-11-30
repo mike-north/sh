@@ -6,7 +6,6 @@ package syntax
 import (
 	"bytes"
 	"io"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -714,26 +713,23 @@ func (p *Parser) dqToken(r rune) token {
 	panic("unreachable")
 }
 
+func (p *Parser) zshDoubleQuoted() bool {
+	return p.lang.in(LangZsh) && (p.quote == dblQuotes ||
+		p.zshParamQuoted && p.quote&(paramExpExp|paramExpRepl) != 0)
+}
+
 func (p *Parser) dollarToken(quoted bool) token {
 	// A backslash-LF pair is removed before deciding what the dollar
 	// introduces. Keep p.pos at the original dollar.
 	r := p.rune()
 	if r == escNewl {
-		var continuations int
-		for r == escNewl {
-			continuations++
-			r = p.rune()
-		}
-		if p.lang.in(LangZsh) && (p.quote == dblQuotes ||
-			p.zshParamQuoted && p.quote&(paramExpExp|paramExpRepl) != 0) {
+		r = p.skipEscNewl()
+		if p.zshDoubleQuoted() {
 			// Zsh recognizes these openers inside double quotes only
 			// when they immediately follow the dollar.
 			switch r {
 			case '(', '[':
-				// Keep the source spelling. Removing the continuation
-				// would turn this literal into an expansion in Zsh.
-				p.val = "$" + strings.Repeat("\\\n", continuations)
-				return _Lit
+				return dollar
 			case '{':
 				// Zsh consumes the dollar but keeps the braces as text.
 				p.pos = p.nextPos()
@@ -762,33 +758,23 @@ func (p *Parser) dollarToken(quoted bool) token {
 		p.skipEscNewl()
 		return dollBrace
 	case '[':
-		if p.lang.in(langBashLike | LangZsh) {
+		if p.lang.in(langBashLike) || p.lang.in(LangZsh) && !p.forbidNested &&
+			p.tok != hdoc && p.tok != dashHdoc {
 			p.rune()
 			return dollBrack
 		}
 	case '(':
-		r = p.rune()
-		if r == escNewl {
-			r = p.skipEscNewl()
-			// Dash treats the split opener as arithmetic even if the
-			// closing pair is missing. The other shells can fall back
-			// to a command substitution whose first command is a subshell.
-			if r == '(' && !p.lang.in(LangPOSIX) {
-				switch p.splitArithmCloser() {
-				case arithmNoCloser:
-					return dollParen
-				case arithmSplitCloser:
-					p.tok = rightParen
-					p.matchingErr(p.pos, dollDblParen, dblRightParen)
-					return _EOF
-				}
-			}
+		p.rune()
+		if p.skipEscNewl() != '(' {
+			return dollParen
 		}
-		if r == '(' {
-			p.rune()
-			return dollDblParen
+		// Both compact and continued openers go through the same choice.
+		// Dash requires arithmetic here, even without a closing pair.
+		if !p.lang.in(LangPOSIX) && !p.forbidNested && p.dollarParenIsCommand() {
+			return dollParen
 		}
-		return dollParen
+		p.rune()
+		return dollDblParen
 	}
 	return dollar
 }
@@ -801,32 +787,79 @@ const (
 	arithmSplitCloser
 )
 
-// splitArithmCloser checks for a closing pair before classifying a
-// continuation-split opener. Reuse the arithmetic lexer so parentheses inside
-// quotes and nested expansions do not affect the outer pair. The primary lexer
-// stays on the second opening parenthesis for either interpretation.
-func (p *Parser) splitArithmCloser() arithmCloser {
+func (p *Parser) dollarParenIsCommand() bool {
 	offset := p.offs + int64(p.bsp) - 1
-	if closer, ok := p.splitArithm[offset]; ok {
-		return closer
+	if command, ok := p.dollarParenCommands[offset]; ok {
+		return command
 	}
 	p.enterNode()
 	defer p.leaveNode()
 	if p.err != nil {
-		return arithmNoCloser
+		return false
 	}
-	if p.splitArithm == nil {
-		p.splitArithm = make(map[int64]arithmCloser)
+	if p.dollarParenCommands == nil {
+		p.dollarParenCommands = make(map[int64]bool)
 	}
+	var closer arithmCloser
+	var closePos Pos
+	p.readParenAlternative(func(probe *Parser) {
+		probe.quote = arithmExpr
+		closer, closePos = probe.scanArithmCloser()
+	})
 
+	command := false
+	if closer == arithmNoCloser || closer == arithmAdjacentCloser &&
+		p.lang.in(langBashLike) && p.quote == dblQuotes {
+		left := p.nextPos()
+		p.readParenAlternative(func(probe *Parser) {
+			probe.quote = subCmd
+			probe.keepComments = closePos.IsValid()
+			probe.pos, probe.tok = left, leftParen
+			probe.rune()
+			stmts, _ := probe.stmtList()
+			if probe.err != nil || probe.tok != rightParen {
+				return
+			}
+			// For a quoted Bash expansion, an apparent arithmetic
+			// closer can be part of a command's trailing comment.
+			command = closer == arithmNoCloser || trailingCommentContains(stmts, closePos)
+		})
+	}
+	p.dollarParenCommands[offset] = command
+	return command
+}
+
+func trailingCommentContains(stmts []*Stmt, pos Pos) bool {
+	found := false
+	for _, stmt := range stmts {
+		Walk(stmt, func(node Node) bool {
+			if stmt, ok := node.(*Stmt); ok {
+				for _, c := range stmt.Comments {
+					if c.Hash.After(stmt.Pos()) && pos.After(c.Hash) && c.End().After(pos) {
+						found = true
+						return false
+					}
+				}
+			}
+			return !found
+		})
+		if found {
+			break
+		}
+	}
+	return found
+}
+
+// readParenAlternative reuses the regular lexer and parser without changing
+// the primary lexer's position. Replay any bytes read beyond its buffer.
+func (p *Parser) readParenAlternative(run func(*Parser)) {
 	probe := NewParser(Variant(p.lang))
 	probe.reset()
 	probe.f = p.f
-	probe.quote = arithmExpr
-	probe.offs, probe.line, probe.col = offset+1, p.line, p.col+1
+	probe.offs, probe.line, probe.col = p.offs+int64(p.bsp), p.line, p.col+1
 	probe.openBquotes, probe.openBquoteDbls = p.openBquotes, p.openBquoteDbls
 	probe.openNodes, probe.parseDepthLimit = p.openNodes, p.parseDepthLimit
-	probe.splitArithm = p.splitArithm
+	probe.dollarParenCommands = p.dollarParenCommands
 	probe.src = bytes.NewReader(p.bs[p.bsp:])
 	if p.readErr == nil {
 		ahead := &arithmReadAhead{src: p.src}
@@ -842,12 +875,10 @@ func (p *Parser) splitArithmCloser() arithmCloser {
 			p.src = io.MultiReader(bytes.NewReader(ahead.data.Bytes()), remainder)
 		}()
 	}
-	closer := probe.scanArithmCloser()
-	p.splitArithm[offset] = closer
-	return closer
+	run(probe)
 }
 
-func (p *Parser) scanArithmCloser() arithmCloser {
+func (p *Parser) scanArithmCloser() (arithmCloser, Pos) {
 	depth := 0
 	p.rune()
 	for p.next(); p.err == nil && p.tok != _EOF; {
@@ -858,11 +889,11 @@ func (p *Parser) scanArithmCloser() arithmCloser {
 			if depth == 0 {
 				switch {
 				case p.r == ')':
-					return arithmAdjacentCloser
+					return arithmAdjacentCloser, p.pos
 				case p.r == escNewl && p.skipEscNewl() == ')':
-					return arithmSplitCloser
+					return arithmSplitCloser, p.pos
 				}
-				return arithmNoCloser
+				return arithmNoCloser, Pos{}
 			}
 			depth--
 		case sglQuote, dollSglQuote, dblQuote, dollDblQuote, bckQuote,
@@ -871,13 +902,13 @@ func (p *Parser) scanArithmCloser() arithmCloser {
 			part := p.wordPart()
 			p.leaveNode()
 			if part == nil {
-				return arithmNoCloser
+				return arithmNoCloser, Pos{}
 			}
 			continue // wordPart already took the next token
 		}
 		p.next()
 	}
-	return arithmNoCloser
+	return arithmNoCloser, Pos{}
 }
 
 type arithmReadAhead struct {

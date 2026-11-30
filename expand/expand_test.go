@@ -185,5 +185,9 @@ func TestZshLiteralDollarContinuation(t *testing.T) {
 	word := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1]
 	got, err := Literal(nil, word)
 	qt.Assert(t, qt.IsNil(err))
-	qt.Check(t, qt.Equals(got, "$\\\n(printf fine)"))
+	qt.Check(t, qt.Equals(got, "$(printf fine)"))
+	for _, part := range word.Parts[0].(*syntax.DblQuoted).Parts {
+		lit := part.(*syntax.Lit)
+		qt.Check(t, qt.IsFalse(strings.Contains(lit.Value, "\\\n")))
+	}
 }
