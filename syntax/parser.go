@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // ParserOption is a function which can be passed to NewParser
@@ -1511,6 +1512,7 @@ func (p *Parser) paramExp() *ParamExp {
 		Dollar: p.pos,
 		Short:  p.tok == dollar,
 	}
+	zshOpeningContinuation := !pe.Short && p.lang.in(LangZsh) && p.r == escNewl
 	if !pe.Short && p.r == '(' {
 		p.checkLang(pe.Pos(), LangZsh, `parameter expansion flags`)
 		// For now, for simplicity, we parse flags as just a literal.
@@ -1604,8 +1606,12 @@ zshPrefixLoop:
 				pe.Length = p.shortParamNameStart()
 				break
 			}
-			p.rune()
-			if r := p.skipEscNewl(); r != '#' {
+			continuedHash := p.rune() == escNewl
+			r := p.skipEscNewl()
+			if continuedHash && p.lang.in(LangZsh) && p.zshHashPatternStart(r) {
+				return p.paramExpWithOp(pe, old, lengthPos, hash)
+			}
+			if r != '#' {
 				pe.Length = longParamNameStart(r)
 				if !pe.Length {
 					pe.Param = p.singleRuneLit(lengthPos, "#")
@@ -1622,8 +1628,8 @@ zshPrefixLoop:
 				break
 			}
 			if p.lang.in(LangZsh) {
-				// Zsh permits an omitted parameter before ##. Keep
-				// the entire pattern after that operator as the operand.
+				// Zsh permits an omitted parameter before ##. This also
+				// reads a continuation the base printer put after ##.
 				return p.paramExpWithOp(pe, old, lengthPos, dblHash)
 			}
 			// The first hash is the special parameter; the next one
@@ -1723,14 +1729,16 @@ zshPrefixLoop:
 	}
 	tokRune := p.r
 	p.pos = p.nextPos()
-	p.tok = p.paramToken(p.r)
+	p.tok = p.paramTokenJoining(p.r, !zshOpeningContinuation)
 	if p.tok == rightBrace {
 		pe.Rbrace = p.pos
 		p.quote = old
 		p.next()
 		return pe
 	}
-	p.skipEscNewl()
+	if !zshOpeningContinuation {
+		p.skipEscNewl()
+	}
 	if p.tok != _EOF && (pe.Length || pe.Width || pe.IsSet) {
 		p.curErr("cannot combine multiple parameter expansion operators")
 	}
@@ -1827,6 +1835,25 @@ zshPrefixLoop:
 		}
 	}
 	return p.paramExpEnd(pe, old)
+}
+
+// zshHashPatternStart recognizes pattern words where the base printer can
+// move an opening continuation after a single hash. A compound word is
+// ambiguous with a nested or special parameter used as a length operand.
+func (p *Parser) zshHashPatternStart(r rune) bool {
+	switch r {
+	case '$':
+		next := p.peek()
+		return next == '(' || next == '{'
+	case '*':
+		switch p.peek() {
+		case '}', '[', '\\', utf8.RuneSelf:
+			return false
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Parser) paramExpWithOp(pe *ParamExp, old quoteState, pos Pos, op token) *ParamExp {

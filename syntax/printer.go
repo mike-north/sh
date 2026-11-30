@@ -865,6 +865,14 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		p.minify = saved
 	}
 	p.wroteIndex(pe.Index)
+	// An omitted Zsh parameter uses the base's operand layout. For a
+	// name after an opening continuation, ValuePos still points at that
+	// first line's LF, before the name itself.
+	baseLayout := pe.Param == nil && pe.NestedParam == nil ||
+		pe.Param != nil && pe.Param.Pos().Offset() == pe.Dollar.Offset()+3 &&
+			pe.Param.Pos().Line() == pe.Dollar.Line() &&
+			pe.Param.Pos().Col() == pe.Dollar.Col()+2 &&
+			pe.Param.End().Line() > pe.Param.Pos().Line()
 	switch {
 	case len(pe.Modifiers) > 0:
 		for _, lit := range pe.Modifiers {
@@ -873,13 +881,15 @@ func (p *Printer) paramExp(pe *ParamExp) {
 		}
 	case pe.Slice != nil:
 		p.w.WriteByte(':')
-		if pe.Slice.Offset != nil {
+		if !baseLayout && pe.Slice.Offset != nil {
 			p.advanceLine(pe.Slice.Offset.Pos().Line())
 		}
 		p.arithmExpr(pe.Slice.Offset, true, true)
 		if pe.Slice.Length != nil {
 			p.w.WriteByte(':')
-			p.advanceLine(pe.Slice.Length.Pos().Line())
+			if !baseLayout {
+				p.advanceLine(pe.Slice.Length.Pos().Line())
+			}
 			p.arithmExpr(pe.Slice.Length, true, false)
 		}
 	case pe.Repl != nil:
@@ -887,24 +897,26 @@ func (p *Printer) paramExp(pe *ParamExp) {
 			p.w.WriteByte('/')
 		}
 		p.w.WriteByte('/')
-		p.paramWord(pe.Repl.Orig)
+		p.paramWord(pe.Repl.Orig, baseLayout)
 		p.w.WriteByte('/')
-		p.paramWord(pe.Repl.With)
+		p.paramWord(pe.Repl.With, baseLayout)
 	case pe.Names != 0:
 		p.writeLit(pe.Names.String())
 	case pe.Exp != nil:
 		p.w.WriteString(pe.Exp.Op.String())
-		p.paramWord(pe.Exp.Word)
+		p.paramWord(pe.Exp.Word, baseLayout)
 	}
 	if !pe.Short {
 		p.w.WriteByte('}')
 	}
 }
 
-func (p *Printer) paramWord(w *Word) {
+func (p *Printer) paramWord(w *Word, baseLayout bool) {
 	if w != nil {
 		// Indentation before the first part would become operand text.
-		p.advanceLine(w.Pos().Line())
+		if !baseLayout {
+			p.advanceLine(w.Pos().Line())
+		}
 		p.word(w)
 	}
 }

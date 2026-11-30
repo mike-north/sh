@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-quicktest/qt"
 
@@ -18,6 +20,7 @@ import (
 func TestZshParameterOpeningContinuation(t *testing.T) {
 	t.Parallel()
 	// Digests cover the complete typed AST, including byte positions.
+	// The first format pass uses the bytes recorded from a119ecd1.
 	data, err := os.ReadFile("testdata/zsh-continued-param-a119ecd1.json")
 	qt.Assert(t, qt.IsNil(err))
 	var fixtures []struct {
@@ -29,26 +32,51 @@ func TestZshParameterOpeningContinuation(t *testing.T) {
 	}
 	qt.Assert(t, qt.IsNil(json.Unmarshal(data, &fixtures)))
 	for _, fixture := range fixtures {
-		switch fixture.Name {
-		case "round10-nested-arithmetic", "round10-wildcard":
-		default:
-			continue
-		}
 		t.Run(fixture.Name, func(t *testing.T) {
 			parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-			file, err := parser.Parse(strings.NewReader(fixture.Source), "")
-			if fixture.Name == "round10-wildcard" {
-				qt.Check(t, qt.IsNotNil(err))
-				return
+			printer := syntax.NewPrinter()
+			sources := []string{fixture.Source}
+			file, err := parser.Parse(iotest.OneByteReader(strings.NewReader(fixture.Source)), "<standard input>")
+			if fixture.Error != "" && strings.Contains(fixture.Source, "${\\\n") {
+				qt.Assert(t, qt.IsNotNil(err))
+				qt.Check(t, qt.Equals(err.Error(), fixture.Error))
+			} else {
+				qt.Assert(t, qt.IsNil(err))
+				var printed strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
+				// The base rejects some compact forms that Zsh accepts.
+				// The shell still checks every pass for those forms.
+				if fixture.Error == "" {
+					var tree bytes.Buffer
+					file.Name = "" // shfmt -tojson on stdin omits the file name.
+					qt.Assert(t, qt.IsNil(typedjson.Encode(&tree, file)))
+					digest := sha256.Sum256(bytes.TrimSpace(tree.Bytes()))
+					qt.Check(t, qt.Equals(fmt.Sprintf("%x", digest), fixture.SHA256))
+					qt.Check(t, qt.Equals(printed.String(), fixture.Printed))
+				}
+				sources = append(sources, printed.String())
+				file, err = parser.Parse(strings.NewReader(printed.String()), "<standard input>")
+				qt.Assert(t, qt.IsNil(err))
+				printed.Reset()
+				qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
+				sources = append(sources, printed.String())
 			}
-			qt.Assert(t, qt.IsNil(err))
-			var tree bytes.Buffer
-			qt.Assert(t, qt.IsNil(typedjson.Encode(&tree, file)))
-			digest := sha256.Sum256(bytes.TrimSpace(tree.Bytes()))
-			qt.Check(t, qt.IsFalse(fmt.Sprintf("%x", digest) == fixture.SHA256))
-			var printed strings.Builder
-			qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, file)))
-			qt.Check(t, qt.IsFalse(printed.String() == fixture.Printed))
+			t.Run("shell", func(t *testing.T) {
+				dir := t.TempDir()
+				for pass, src := range sources {
+					got, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
+					msg := qt.Commentf("format %d: %q", pass, src)
+					if fixture.Shell.Exit != 0 {
+						var exitErr *exec.ExitError
+						qt.Assert(t, qt.ErrorAs(err, &exitErr), msg)
+						qt.Check(t, qt.Equals(exitErr.ExitCode(), fixture.Shell.Exit), msg)
+					} else {
+						qt.Assert(t, qt.IsNil(err), msg)
+					}
+					qt.Check(t, qt.Equals(string(got), fixture.Shell.Out), msg)
+					qt.Check(t, qt.Equals(stderr, fixture.Shell.Stderr), msg)
+				}
+			})
 		})
 	}
 }

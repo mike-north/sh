@@ -722,7 +722,8 @@ func (p *Parser) dollarToken(quoted bool) token {
 	// A backslash-LF pair is removed before deciding what the dollar
 	// introduces. Keep p.pos at the original dollar.
 	r := p.rune()
-	if r == escNewl {
+	continuedDollar := r == escNewl
+	if continuedDollar {
 		r = p.skipEscNewl()
 		if p.zshDoubleQuoted() {
 			// Zsh recognizes these openers inside double quotes only
@@ -755,7 +756,11 @@ func (p *Parser) dollarToken(quoted bool) token {
 		}
 	case '{':
 		p.rune()
-		p.skipEscNewl()
+		// Keep the base's Zsh reading when a continuation follows `${`.
+		// Zsh disambiguation at this boundary is tracked in sh-ast#125.
+		if !p.lang.in(LangZsh) || continuedDollar {
+			p.skipEscNewl()
+		}
 		return dollBrace
 	case '[':
 		// Bracket arithmetic in a heredoc body is independent of the
@@ -776,13 +781,23 @@ func (p *Parser) dollarToken(quoted bool) token {
 }
 
 func (p *Parser) paramToken(r rune) token {
+	return p.paramTokenJoining(r, true)
+}
+
+func (p *Parser) paramTokenJoining(r rune, joinContinuations bool) token {
+	next := func() rune {
+		r := p.rune()
+		if joinContinuations {
+			r = p.skipEscNewl()
+		}
+		return r
+	}
 	switch r {
 	case '}':
 		p.rune()
 		return rightBrace
 	case ':':
-		p.rune()
-		switch p.skipEscNewl() {
+		switch next() {
 		case '+':
 			p.rune()
 			return colPlus
@@ -819,15 +834,13 @@ func (p *Parser) paramToken(r rune) token {
 		p.rune()
 		return assgn
 	case '%':
-		p.rune()
-		if p.skipEscNewl() == '%' {
+		if next() == '%' {
 			p.rune()
 			return dblPerc
 		}
 		return perc
 	case '#':
-		p.rune()
-		if p.skipEscNewl() == '#' {
+		if next() == '#' {
 			p.rune()
 			return dblHash
 		}
@@ -839,22 +852,19 @@ func (p *Parser) paramToken(r rune) token {
 		p.rune()
 		return rightBrack
 	case '/':
-		p.rune()
-		if p.skipEscNewl() == '/' {
+		if next() == '/' {
 			p.rune()
 			return dblSlash
 		}
 		return slash
 	case '^':
-		p.rune()
-		if p.skipEscNewl() == '^' {
+		if next() == '^' {
 			p.rune()
 			return dblCaret
 		}
 		return caret
 	case ',':
-		p.rune()
-		if p.skipEscNewl() == ',' {
+		if next() == ',' {
 			p.rune()
 			return dblComma
 		}

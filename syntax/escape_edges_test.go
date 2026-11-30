@@ -75,7 +75,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"quoted CR in delimiter", "cat <<'EOF\r'\nbody\nEOF\r\n", "body\n", langResolvedVariants, ""},
 		{"split parameter operator", "unset x; " + printf + "\"${x:\\\n-1}\"\n", "<1>\n", langResolvedVariants, ""},
 		{"continued arithmetic default", "x=23; " + printf + "$((${x:\\\n-1}+1))\n", "<24>\n", langResolvedVariants, ""},
-		{"continued parameter prefix", "x=abc; " + printf + "\"${\\\n#x}\"\n", "<3>\n", langResolvedVariants, ""},
+		{"continued parameter prefix", "x=abc; " + printf + "\"${\\\n#x}\"\n", "<3>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued parameter position", "x=ok; echo $\\\n{\\\nx}\n", "ok\n", langResolvedVariants, ""},
 	} {
 		for lang := range tc.langs.bits() {
@@ -154,6 +154,12 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 			})
 		}
 	}
+}
+
+// RunZshContinuationOracle lets the external AST test reuse the shell setup.
+func RunZshContinuationOracle(t *testing.T, dir, src string) ([]byte, string, error) {
+	t.Helper()
+	return runEscapeEdgeShell(t, LangZsh, dir, src)
 }
 
 func runEscapeEdgeShell(t *testing.T, lang LangVariant, dir, src string) ([]byte, string, error) {
@@ -506,7 +512,12 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 				compact := source(tc.compact)
 				want, wantErr := p.Parse(newStrictReader(compact), "")
 				qt.Assert(t, qt.Equals(wantErr == nil, lang.in(tc.langs)), qt.Commentf("%v", wantErr))
-				for i := 0; i <= len(tc.compact); i++ {
+				start := 0
+				if lang == LangZsh {
+					// An opening continuation follows the base's grammar.
+					start = 1
+				}
+				for i := start; i <= len(tc.compact); i++ {
 					src := source(tc.compact[:i] + "\\\n" + tc.compact[i:])
 					got, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
 					msg := qt.Commentf("input: %q", src)
@@ -536,20 +547,19 @@ func TestContinuedHashParameterOperators(t *testing.T) {
 	t.Parallel()
 	const command = "unset X; set -- 1 2; printf '<%s>\\n' "
 	for _, tc := range []struct {
-		pattern          string
-		want             [3]string
-		zshRejectsSingle bool
+		pattern string
+		want    [3]string
 	}{
-		{"X", [3]string{"0", "2", "2"}, false},
-		{"-A", [3]string{"2", "2", "2"}, true},
-		{"?failed", [3]string{"2", "2", "2"}, true},
-		{"#X", [3]string{"2", "2", "2"}, false},
-		{"", [3]string{"2", "1", "2"}, false},
-		{"2", [3]string{"1", "", ""}, false},
+		{"X", [3]string{"0", "2", "2"}},
+		{"-A", [3]string{"2", "2", "2"}},
+		{"?failed", [3]string{"2", "2", "2"}},
+		{"#X", [3]string{"2", "2", "2"}},
+		{"", [3]string{"2", "1", "2"}},
+		{"2", [3]string{"1", "", ""}},
 	} {
 		for i, prefix := range []string{"#", "##", "###"} {
 			exp := prefix + tc.pattern
-			for lang := range langResolvedVariants.bits() {
+			for lang := range (langResolvedVariants &^ LangZsh).bits() {
 				t.Run(lang.String()+"/"+exp, func(t *testing.T) {
 					parser := NewParser(Variant(lang))
 					printer := NewPrinter()
@@ -558,13 +568,6 @@ func TestContinuedHashParameterOperators(t *testing.T) {
 					}
 					compact, err := parser.Parse(newStrictReader(source("")), "")
 					qt.Assert(t, qt.IsNil(err))
-					if lang == LangZsh && i > 0 && exp != "##" {
-						pe := compact.Stmts[2].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
-						qt.Check(t, qt.IsNil(pe.Param))
-						qt.Assert(t, qt.IsNotNil(pe.Exp))
-						qt.Check(t, qt.Equals(pe.Exp.Op, RemLargePrefix))
-						qt.Check(t, qt.Equals(pe.Exp.Word.Lit(), exp[2:]))
-					}
 					for _, continued := range []string{"", "\\\n"} {
 						sources := []string{source(continued)}
 						for pass := range 3 {
@@ -584,17 +587,9 @@ func TestContinuedHashParameterOperators(t *testing.T) {
 							for pass, src := range sources {
 								got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
 								msg := qt.Commentf("format %d: %q", pass, src)
-								if lang == LangZsh && i == 0 && tc.zshRejectsSingle {
-									var exitErr *exec.ExitError
-									qt.Assert(t, qt.ErrorAs(err, &exitErr), msg)
-									qt.Check(t, qt.Equals(exitErr.ExitCode(), 1), msg)
-									qt.Check(t, qt.HasLen(got, 0), msg)
-									qt.Check(t, qt.IsTrue(strings.Contains(stderr, "bad substitution")), msg)
-								} else {
-									qt.Assert(t, qt.IsNil(err), qt.Commentf("format %d: %s", pass, stderr))
-									qt.Check(t, qt.Equals(stderr, ""), msg)
-									qt.Check(t, qt.Equals(string(got), "<"+tc.want[i]+">\n"), msg)
-								}
+								qt.Assert(t, qt.IsNil(err), qt.Commentf("format %d: %s", pass, stderr))
+								qt.Check(t, qt.Equals(stderr, ""), msg)
+								qt.Check(t, qt.Equals(string(got), "<"+tc.want[i]+">\n"), msg)
 							}
 						})
 					}
