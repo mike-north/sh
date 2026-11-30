@@ -71,7 +71,8 @@ const (
 )
 
 func (p *Parser) rune() rune {
-	if p.r == '\n' || p.r == escNewl {
+	p.lineStart = p.r == '\n'
+	if p.lineStart || p.r == escNewl {
 		// p.r instead of b so that newline
 		// character positions don't have col 0.
 		p.line++
@@ -1326,7 +1327,7 @@ loop:
 func (p *Parser) advanceLitHdoc(r rune) {
 	// A literal can start mid-line after an expansion or an escaped newline.
 	// Only compare complete lines, starting before any tabs stripped by <<-.
-	matchLine := r != escNewl && (p.col == 1 || p.tok == _Newl)
+	matchLine := r != escNewl && p.lineStart
 	for r == escNewl {
 		r = p.rune()
 	}

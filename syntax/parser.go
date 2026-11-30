@@ -491,12 +491,13 @@ func (p *Parser) Arithmetic(r io.Reader) (ArithmExpr, error) {
 // Parser holds the internal state of the parsing mechanism of a
 // program.
 type Parser struct {
-	src  io.Reader
-	bs   []byte // current chunk of read bytes
-	bsp  uint   // offset within [Parser.bs] for the rune after [Parser.r]
-	r    rune   // next rune; [runeEOF] when it went past EOF, or we stopped
-	w    int    // width of [Parser.r]
-	crlf bool   // the current newline, escaped or plain, contained a carriage return
+	src       io.Reader
+	bs        []byte // current chunk of read bytes
+	bsp       uint   // offset within [Parser.bs] for the rune after [Parser.r]
+	r         rune   // next rune; [runeEOF] when it went past EOF, or we stopped
+	w         int    // width of [Parser.r]
+	crlf      bool   // the current newline, escaped or plain, contained a carriage return
+	lineStart bool   // the current rune follows a logical newline
 
 	f *File
 

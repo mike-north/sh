@@ -129,13 +129,19 @@ func TestHeredocDelimiterAfterBackquoteContinuation(t *testing.T) {
 			t.Parallel()
 			src := "echo `cat " + tc.op + "EOF\n" + tc.indent + "${x}\\\n" +
 				tc.indent + "EOF\n" + tc.indent + "EOF\n`\n"
-			f, err := NewParser().Parse(strings.NewReader(src), "")
+			parser := NewParser()
+			f, err := parser.Parse(strings.NewReader(src), "")
 			qt.Assert(t, qt.IsNil(err))
 			subst := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*CmdSubst)
-			qt.Assert(t, qt.HasLen(subst.Stmts, 2))
+			qt.Assert(t, qt.HasLen(subst.Stmts, 1))
 			r := subst.Stmts[0].Redirs[0]
-			qt.Check(t, qt.Equals(r.ClosePos.Line(), uint(3)))
+			qt.Check(t, qt.Equals(r.ClosePos.Line(), uint(4)))
 			qt.Check(t, qt.Equals(r.ClosePos.Col(), uint(len(tc.indent)+1)))
+
+			var out strings.Builder
+			qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
+			_, err = parser.Parse(strings.NewReader(out.String()), "")
+			qt.Check(t, qt.IsNil(err), qt.Commentf("formatted source: %q", out.String()))
 		})
 	}
 }
