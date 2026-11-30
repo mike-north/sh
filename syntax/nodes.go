@@ -633,9 +633,8 @@ const (
 
 // ParamExp represents a parameter expansion.
 type ParamExp struct {
-	Dollar, Rbrace Pos
-
-	// TODO(v4): replace Short for !Rbrace.IsValid()
+	Dollar Pos
+	Rbrace Pos // closing }, or ] when a short Zsh index ends with whitespace
 
 	Short bool // $a instead of ${a}
 
@@ -705,6 +704,9 @@ func (p *ParamExp) End() Pos {
 	}
 	// In short mode, we can only end in either an index or a simple name.
 	if p.Index != nil {
+		if p.Rbrace.IsValid() {
+			return posAddCol(p.Rbrace, 1)
+		}
 		return posAddCol(p.Index.End(), 1)
 	}
 	return p.Param.End()

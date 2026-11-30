@@ -501,6 +501,7 @@ type Parser struct {
 
 	// position of [Parser.r], to be converted to [Parser.pos] later
 	offs, line, col int64
+	crlfOffset      int64 // byte offset of the LF in the last CRLF read
 
 	pos Pos // position of tok
 
@@ -612,6 +613,7 @@ func (p *Parser) reset() {
 	p.eqlOffs = 0
 	p.bs, p.bsp = nil, 0
 	p.offs, p.line, p.col = 0, 1, 1
+	p.crlfOffset = -1
 	p.r, p.w = 0, 0
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
@@ -1597,7 +1599,11 @@ zshPrefixLoop:
 		if p.lang.in(LangZsh) && p.r == '[' && (len(p.val) != 1 || !positionalRuneParam(p.val[0])) {
 			p.pos = p.nextPos()
 			p.rune()
-			pe.Index = p.eitherIndex()
+			var rbrack Pos
+			pe.Index, rbrack = p.eitherIndex()
+			if p.err == nil && pe.Index != nil && pe.Index.End() != rbrack {
+				pe.Rbrace = rbrack
+			}
 		}
 		p.quote = old
 		p.next()
@@ -1614,7 +1620,7 @@ zshPrefixLoop:
 		}
 		p.pos = p.nextPos()
 		p.rune()
-		pe.Index = p.eitherIndex()
+		pe.Index, _ = p.eitherIndex()
 	}
 	tokRune := p.r
 	p.pos = p.nextPos()
@@ -1873,7 +1879,7 @@ func (p *Parser) paramExpExp() *Expansion {
 	return &Expansion{Op: op, Word: p.getWord()}
 }
 
-func (p *Parser) eitherIndex() ArithmExpr {
+func (p *Parser) eitherIndex() (ArithmExpr, Pos) {
 	old := p.quote
 	lpos := p.pos
 	p.quote = paramExpArithm
@@ -1883,8 +1889,9 @@ func (p *Parser) eitherIndex() ArithmExpr {
 	}
 	expr := p.followArithm(leftBrack, lpos)
 	p.quote = old
+	rpos := p.pos
 	p.matchedArithm(lpos, leftBrack, rightBrack)
-	return expr
+	return expr, rpos
 }
 
 func (p *Parser) zshSubFlags() *FlagsArithm {
@@ -2017,7 +2024,7 @@ func (p *Parser) getAssign(needEqual bool) *Assign {
 		// hasValidIdent already checks p.r is '['
 		p.rune()
 		p.pos = posAddCol(p.pos, 1)
-		as.Index = p.eitherIndex()
+		as.Index, _ = p.eitherIndex()
 		if p.spaced || p.stopToken() {
 			if needEqual {
 				p.followErr(as.Pos(), "a[b]", assgn)
@@ -2075,7 +2082,7 @@ func (p *Parser) getAssign(needEqual bool) *Assign {
 			ae.Comments, p.accComs = p.accComs, nil
 			if p.tok == leftBrack {
 				left := p.pos
-				ae.Index = p.eitherIndex()
+				ae.Index, _ = p.eitherIndex()
 				if p.tok == assgnParen {
 					p.curErr("arrays cannot be nested")
 					return nil

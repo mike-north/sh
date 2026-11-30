@@ -90,6 +90,7 @@ retry:
 			goto retry
 		case '\r':
 			if p.peek() == '\n' { // \r\n turns into \n
+				p.crlfOffset = p.offs + int64(p.bsp)
 				p.col++
 				goto retry
 			}
@@ -1053,9 +1054,13 @@ func (p *Parser) zshSubDelimiter(r rune) bool {
 	return p.zshSubBrackets == 0 && (r == ',' || r == ']')
 }
 
+func (p *Parser) zshSubCRLF() bool {
+	return p.offs+int64(p.bsp)-1 == p.crlfOffset
+}
+
 func (p *Parser) advanceLitZshSubPattern(r rune) {
-	if r == escNewl {
-		// The lexer reports an escaped newline at the byte after its backslash.
+	if r == escNewl || r == '\n' && p.zshSubCRLF() {
+		// Include the byte before a normalized or escaped newline.
 		p.pos = posAddCol(p.pos, -1)
 	}
 	p.newLit(r)
@@ -1064,6 +1069,11 @@ loop:
 		switch r {
 		case '\\':
 			p.rune()
+		case '\n':
+			if p.zshSubCRLF() {
+				p.litBs[len(p.litBs)-1] = '\r'
+				p.litBs = append(p.litBs, '\n')
+			}
 		case escNewl:
 			if p.w == 2 {
 				p.litBs = append(p.litBs, '\\', '\r', '\n')
