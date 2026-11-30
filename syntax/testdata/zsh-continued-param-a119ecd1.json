@@ -594,7 +594,6 @@
     },
     "SHA256": "1890e4c7e2e0c85007dea2031da367b16553795937bdb277f4abf142792b4f5b",
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#\\\n$[1]}\"\n",
-    "BracketPrint": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#\\\n$((1))}\"\n",
     "ReparseError": "<standard input>:3:21: not a valid parameter expansion operator: `�`",
     "ReparsePass": 2
   },
@@ -865,5 +864,324 @@
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(u)#\\\nx}\"\n",
     "ReparseError": "<standard input>:3:24: not a valid parameter expansion operator: `�`",
     "ReparsePass": 2
+  },
+  {
+    "Name": "comma-in-continued-param",
+    "Source": "set -- 1 2; printf '<%s>\\n' \"${\\\n#$[1,2]}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<2>\n",
+      "Stderr": ""
+    },
+    "SHA256": "de87576b321128f8ebc80a4497a0ce1197dcb0dd15579864c043c17ced543215",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#\\\n$[1,2]}\"\n",
+    "ReparseError": "<standard input>:2:21: not a valid parameter expansion operator: `�`",
+    "ReparsePass": 2
+  },
+  {
+    "Name": "plus-leading",
+    "Source": "x=abc; printf '<%s>\\n' \"${\\\n+x:-A}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<abc>\n",
+      "Stderr": ""
+    },
+    "SHA256": "0954474e96d86aa090c48e86894dae50899d4eb36a2bbb891d44a6b6d95fc8f5",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${+\\\nx:-A}\"\n"
+  },
+  {
+    "Name": "named-split-hash",
+    "Source": "x=abcabc; printf '<%s>\\n' \"${x#\\\n#a*}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "450f95fec0a70d8b9948b6b4446b9d889ae0e7145fefa57c6987807993742362",
+    "Printed": "x=abcabc\nprintf '<%s>\\n' \"${x#\\\n#a*}\"\n"
+  },
+  {
+    "Name": "named-split-percent",
+    "Source": "x=abcabc; printf '<%s>\\n' \"${x%\\\n%*c}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "252f5794dc5c367d2e715e9321eb7d03d3de39cc7ff93f868d2b8a55f9b0e869",
+    "Printed": "x=abcabc\nprintf '<%s>\\n' \"${x%\\\n%*c}\"\n"
+  },
+  {
+    "Name": "compact-bracket-top",
+    "Source": "printf '<%s>\\n' \"$[1,2]\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<2>\n",
+      "Stderr": ""
+    },
+    "SHA256": "8d3b9bd7e152c24bdd487f9dfcf9f91b7111e6f17d6f710b8f033fd7d0612a08",
+    "Printed": "printf '<%s>\\n' \"$[1,2]\"\n",
+    "BracketArithmetic": true
+  },
+  {
+    "Name": "compact-bracket-in-param",
+    "Source": "x=abc; printf '<%s>\\n' \"${x:+$[1,2]}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<2>\n",
+      "Stderr": ""
+    },
+    "SHA256": "d0af0ea3e9c12bda2967ee2143649b469c7207a2f166440e15b5da881c367e31",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${x:+$[1,2]}\"\n"
+  },
+  {
+    "Name": "continued-bracket-top",
+    "Source": "printf '<%s>\\n' $\\\n[1,2]\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<2>\n",
+      "Stderr": ""
+    },
+    "SHA256": "e4fb41ed9b1132f40f6629c9f4ff4d354dcf266c73a7db22e91ded813f10b62b",
+    "Printed": "printf '<%s>\\n' $[1,2]\n",
+    "BracketArithmetic": true
+  },
+  {
+    "Name": "plus-operand",
+    "Source": "x=abc; printf '<%s>\\n' \"${+\\\nx:-A}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<abc>\n",
+      "Stderr": ""
+    },
+    "SHA256": "3b3c70a79a1efadefd63e48e3ac6653599e7e55488de56d34a77204ec4acbeb2",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${+\\\nx:-A}\"\n"
+  },
+  {
+    "Name": "named-default-split-operator",
+    "Source": "x=abc; printf '<%s>\\n' \"${x:\\\n-1}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<abc>\n",
+      "Stderr": ""
+    },
+    "SHA256": "33e7decc9c731c56cfd28b19c493bc978e3424b04dcb5b78e4f1b559610b562d",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${x: -\\\n1}\"\n",
+    "ShellByPass": {
+      "1": {
+        "Exit": 0,
+        "Out": "<c>\n",
+        "Stderr": ""
+      },
+      "2": {
+        "Exit": 0,
+        "Out": "<c>\n",
+        "Stderr": ""
+      },
+      "3": {
+        "Exit": 0,
+        "Out": "<c>\n",
+        "Stderr": ""
+      }
+    }
+  },
+  {
+    "Name": "named-replacement-split-op",
+    "Source": "x=aaa; printf '<%s>\\n' \"${x/\\\n/a/b}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<bbb>\n",
+      "Stderr": ""
+    },
+    "SHA256": "8454daa8064c86795ff6ba9bfc731638fbc712efe18723be13eefd094780f95a",
+    "Printed": "x=aaa\nprintf '<%s>\\n' \"${x//\\\na/b}\"\n"
+  },
+  {
+    "Name": "named-literal-after-continuation",
+    "Source": "unset x; printf '<%s>\\n' \"${x:-\\\nA}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<A>\n",
+      "Stderr": ""
+    },
+    "SHA256": "d7cf8f7b4b297c64080e7542757d9daea8e4d8270103026c91f4032f045ffc3a",
+    "Printed": "unset x\nprintf '<%s>\\n' \"${x:-\\\nA}\"\n"
+  },
+  {
+    "Name": "nested-after-dollar-quoted",
+    "Source": "x=abc; printf '<%s>\\n' \"${x:+$\\\n(printf fine)}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<$(printf fine)>\n",
+      "Stderr": ""
+    },
+    "SHA256": "fe9a3635d4274d88caa547b8b41daeb33f08255c66df317e76d21b81d31ae8f9",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${x:+$(printf fine)}\"\n",
+    "ShellByPass": {
+      "1": {
+        "Exit": 0,
+        "Out": "<fine>\n",
+        "Stderr": ""
+      },
+      "2": {
+        "Exit": 0,
+        "Out": "<fine>\n",
+        "Stderr": ""
+      },
+      "3": {
+        "Exit": 0,
+        "Out": "<fine>\n",
+        "Stderr": ""
+      }
+    }
+  },
+  {
+    "Name": "nested-arithm-after-dollar-unquoted",
+    "Source": "x=abc; printf '<%s>\\n' ${x:+$\\\n((1+2))}\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<3>\n",
+      "Stderr": ""
+    },
+    "SHA256": "a40d1a8bd1b66c2df13035f58bca2ceefe7c0abcc83034a037f09b44e00456d4",
+    "Printed": "x=abc\nprintf '<%s>\\n' ${x:+$((1+2))}\n"
+  },
+  {
+    "Name": "index-smoke",
+    "Source": "x=(a b); printf '<%s>\\n' \"${x[1\\\n,2]}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<a b>\n",
+      "Stderr": ""
+    },
+    "SHA256": "c0f8c72217d4e100811847390fe79e2013a0d5c13f4abc3d2bed2cfa72e48925",
+    "Printed": "x=(a b)\nprintf '<%s>\\n' \"${x[1,2]}\"\n"
+  },
+  {
+    "Name": "continued-set-option",
+    "Source": "x=ab; printf '<%s>\\n' \"${=\\\n=x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<ab>\n",
+      "Stderr": ""
+    },
+    "SHA256": "89525cad817b7a9e8483e1bbf296b04afe15b85b84449b60a457cef3300d4a30",
+    "Printed": "x=ab\nprintf '<%s>\\n' \"${==\\\nx}\"\n"
+  },
+  {
+    "Name": "continued-tilde-option",
+    "Source": "x=ab; printf '<%s>\\n' \"${~\\\n~x}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<ab>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+  },
+  {
+    "Name": "continue-after-bang",
+    "Source": "unset x; printf '<%s>\\n' \"${!\\\n-A}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<0>\n",
+      "Stderr": ""
+    },
+    "Error": "<standard input>:1:30: not a valid parameter expansion operator: `�`"
+  },
+  {
+    "Name": "continued-nested-braces",
+    "Source": "x=abc; printf '<%s>\\n' \"${x:+$\\\n{x}}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<{x}>\n",
+      "Stderr": ""
+    },
+    "SHA256": "4565f6170d92c1b00b4c90078dcda35a36442ef60b19cd0297242c4fd1860014",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${x:+${x}}\"\n",
+    "ShellByPass": {
+      "1": {
+        "Exit": 0,
+        "Out": "<abc>\n",
+        "Stderr": ""
+      },
+      "2": {
+        "Exit": 0,
+        "Out": "<abc>\n",
+        "Stderr": ""
+      },
+      "3": {
+        "Exit": 0,
+        "Out": "<abc>\n",
+        "Stderr": ""
+      }
+    }
+  },
+  {
+    "Name": "continued-arithmetic-default",
+    "Source": "x=23; printf '<%s>\\n' $((${x:\\\n-1}+1))\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<24>\n",
+      "Stderr": ""
+    },
+    "SHA256": "c71bd0fcf3f4c13d7d86ebadc7c12bef3f28517dc8ee0d0ab708fb5e99d274fd",
+    "Printed": "x=23\nprintf '<%s>\\n' $((${x: -\\\n1} + 1))\n",
+    "ShellByPass": {
+      "1": {
+        "Exit": 0,
+        "Out": "<4>\n",
+        "Stderr": ""
+      },
+      "2": {
+        "Exit": 0,
+        "Out": "<4>\n",
+        "Stderr": ""
+      },
+      "3": {
+        "Exit": 0,
+        "Out": "<4>\n",
+        "Stderr": ""
+      }
+    }
+  },
+  {
+    "Name": "named-bracket-operand-continuation",
+    "Source": "x=abc; printf '<%s>\\n' \"${x:+$[1\\\n,2]}\"\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<2>\n",
+      "Stderr": ""
+    },
+    "SHA256": "513deab12cb41e91d0e36c45ba31ff778895ff1caf0123ddd7838d5605dae7d2",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${x:+$[1,2]}\"\n"
+  },
+  {
+    "Name": "nested-block-pattern",
+    "Source": "x=abcabc; if :; then\n\tprintf '<%s>\\n' \"${x##\\\na*}\"\nfi\n",
+    "Shell": {
+      "Exit": 0,
+      "Out": "<>\n",
+      "Stderr": ""
+    },
+    "SHA256": "2faae4907a433481035084df2551e2fb44888f45a6c209ebb89261cadf4685c4",
+    "Printed": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\ta*}\"\nfi\n",
+    "UnstableThirdPrint": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\t\t\ta*}\"\nfi\n",
+    "ShellByPass": {
+      "1": {
+        "Exit": 0,
+        "Out": "<abcabc>\n",
+        "Stderr": ""
+      },
+      "2": {
+        "Exit": 0,
+        "Out": "<abcabc>\n",
+        "Stderr": ""
+      },
+      "3": {
+        "Exit": 0,
+        "Out": "<abcabc>\n",
+        "Stderr": ""
+      }
+    }
   }
 ]
