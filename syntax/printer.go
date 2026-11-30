@@ -100,11 +100,22 @@ func FunctionNextLine(enabled bool) PrinterOption {
 	return func(p *Printer) { p.funcNextLine = enabled }
 }
 
+// PrinterVariant sets the shell language used to read back printed heredoc
+// delimiters. By default, or with [LangAuto], the printer uses the syntax
+// of the delimiter word to select a compatible variant.
+func PrinterVariant(lang LangVariant) PrinterOption {
+	if lang != LangAuto {
+		lang = lang.parserVariant()
+	}
+	return func(p *Printer) { p.lang = lang }
+}
+
 // NewPrinter allocates a new Printer and applies any number of options.
 func NewPrinter(opts ...PrinterOption) *Printer {
 	p := &Printer{
 		w:         bufio.NewWriter(nil),
 		tabWriter: new(tabwriter.Writer),
+		lang:      LangAuto,
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -283,6 +294,7 @@ type Printer struct {
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs    []pendingHeredoc
+	lang            LangVariant
 	delimiterParser *Parser
 	err             error
 
@@ -426,6 +438,38 @@ func (p *Printer) writeLit(s string) {
 	p.w.WriteString(s)
 }
 
+// heredocVariant identifies the lexer differences visible in an AST delimiter.
+// POSIX treats a dollar sign before a single quote as a literal. Zsh does the
+// same before a double quote and accepts unquoted numeric ranges.
+func heredocVariant(w *Word) LangVariant {
+	lang := LangBash
+	literalDollar := false
+	for _, part := range w.Parts {
+		switch part := part.(type) {
+		case *SglQuoted:
+			if literalDollar && !part.Dollar {
+				return LangPOSIX
+			}
+		case *DblQuoted:
+			if literalDollar && !part.Dollar {
+				lang = LangZsh
+			}
+		case *Lit:
+			for i := 0; i < len(part.Value); i++ {
+				switch part.Value[i] {
+				case '\\':
+					i++ // skip an escaped byte
+				case '<':
+					lang = LangZsh
+				}
+			}
+		}
+		lit, ok := part.(*Lit)
+		literalDollar = ok && lit.Value == "$"
+	}
+	return lang
+}
+
 func (p *Printer) heredocWord(r *Redirect) error {
 	if r.Word == nil || len(r.Word.Parts) == 0 {
 		return errors.New("missing heredoc delimiter word")
@@ -469,6 +513,11 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	if p.delimiterParser == nil {
 		p.delimiterParser = NewParser()
 	}
+	lang := p.lang
+	if lang == LangAuto {
+		lang = heredocVariant(r.Word)
+	}
+	Variant(lang)(p.delimiterParser)
 	stop, quoted, nonASCIIUnicode, err := p.delimiterParser.parsePrintedHeredocDelimiter(prefix, text, r.Op)
 	if err != nil {
 		return err
@@ -590,6 +639,7 @@ func (p *Printer) flushHeredocs() {
 					keepPadding:    p.keepPadding,
 					minify:         p.minify,
 					funcNextLine:   p.funcNextLine,
+					lang:           p.lang,
 
 					line: r.Hdoc.Pos().Line(),
 				}

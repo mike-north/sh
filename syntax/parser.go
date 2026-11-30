@@ -107,6 +107,11 @@ const (
 // The passed language variant must be one of the constant values defined in
 // this package.
 func Variant(l LangVariant) ParserOption {
+	l = l.parserVariant()
+	return func(p *Parser) { p.lang = l }
+}
+
+func (l LangVariant) parserVariant() LangVariant {
 	switch l {
 	case langBashLegacy:
 		l = LangBash
@@ -116,7 +121,7 @@ func Variant(l LangVariant) ParserOption {
 	default:
 		panic(fmt.Sprintf("unknown shell language variant: %#b", l))
 	}
-	return func(p *Parser) { p.lang = l }
+	return l
 }
 
 func (l LangVariant) String() string {

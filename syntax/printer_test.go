@@ -43,30 +43,26 @@ func TestPrintHeredocDialect(t *testing.T) {
 		lang         LangVariant
 		word, closer string
 	}{
-		{LangPOSIX, `$'X'`, "X"},
+		{LangPOSIX, `$'X'`, "$X"},
 		{LangMirBSDKorn, `$'X'`, "X"},
 		{LangZsh, `x<1-2>`, "x<1-2>"},
 		{LangZsh, `x<1-2>$"Y"`, "x<1-2>$Y"},
+		{LangBash, `x\<$"Y"`, "x<Y"},
 	} {
 		t.Run(tc.lang.String()+"/"+tc.word, func(t *testing.T) {
 			t.Parallel()
-			closer := tc.closer
-			if tc.lang == LangPOSIX {
-				closer = "$X"
-			}
-			src := "cat <<" + tc.word + "\nbody\n" + closer + "\nprintf 'after\\n'\n"
+			src := "cat <<" + tc.word + "\nbody\n" + tc.closer + "\nprintf 'after\\n'\n"
 			parser := NewParser(Variant(tc.lang))
 			f, err := parser.Parse(strings.NewReader(src), "")
 			qt.Assert(t, qt.IsNil(err))
-			var out strings.Builder
-			err = NewPrinter().Print(&out, f)
-			if tc.lang == LangZsh {
-				qt.Check(t, qt.ErrorMatches(err, "printed heredoc delimiter must be a single word"))
-				return
+			for _, lang := range []LangVariant{LangAuto, tc.lang} {
+				printer := NewPrinter(PrinterVariant(lang))
+				var out strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&out, f)), qt.Commentf("printer variant %s", lang))
+				qt.Check(t, qt.Equals(out.String(), src), qt.Commentf("printer variant %s", lang))
+				_, err := parser.Parse(strings.NewReader(out.String()), "")
+				qt.Check(t, qt.IsNil(err))
 			}
-			qt.Assert(t, qt.IsNil(err))
-			want := "cat <<" + tc.word + "\nbody\n" + tc.closer + "\nprintf 'after\\n'\n"
-			qt.Check(t, qt.Equals(out.String(), want))
 		})
 	}
 }

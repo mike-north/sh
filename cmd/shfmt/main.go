@@ -523,6 +523,7 @@ func formatBytes(src []byte, path string, fileLang syntax.LangVariant) error {
 	} else {
 		syntax.Variant(fileLang)(parser)
 	}
+	syntax.PrinterVariant(fileLang)(printer)
 	var node syntax.Node
 	var err error
 	if fromJSON.val {

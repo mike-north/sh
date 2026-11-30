@@ -1,20 +1,30 @@
 stdin posix.sh
 exec shfmt -ln=posix
-cmp stdout posix-wrong.sh
+cmp stdout posix.sh
+cp stdout formatted.sh
+stdin formatted.sh
+exec shfmt -ln=posix
+cmp stdout posix.sh
 
 stdin zsh.sh
-! exec shfmt -ln=zsh
-stderr 'printed heredoc delimiter must be a single word'
+exec shfmt -ln=zsh
+cmp stdout zsh.sh
+cp stdout formatted.sh
+stdin formatted.sh
+exec shfmt -ln=zsh
+cmp stdout zsh.sh
+
+stdin posix.sh
+exec shfmt -ln=posix --to-json
+cp stdout posix.json
+stdin posix.json
+exec shfmt -ln=posix --from-json
+cmp stdout posix.sh
 
 -- posix.sh --
 cat <<$'X'
 body
 $X
-printf 'after\n'
--- posix-wrong.sh --
-cat <<$'X'
-body
-X
 printf 'after\n'
 -- zsh.sh --
 cat <<x<1-2>
