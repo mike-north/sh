@@ -169,7 +169,7 @@ func TestForkDashHeredocContinuationTabs(t *testing.T) {
 		t.Run(lang.String(), func(t *testing.T) {
 			file := forkParse(t, src, syntax.Variant(syntax.LangPOSIX))
 			printed := forkPrint(t, file, syntax.PrinterVariant(lang))
-			if got := forkStdout(t, "dash", printed); got != "<\n\\\n\t\t\tEOF>\n" {
+			if got := forkStdout(t, "dash", printed); got != "<\n\\\n\t\tEOF>\n" {
 				t.Fatalf("formatted stdout=%q, source=%q", got, printed)
 			}
 			again := forkPrint(t, forkParse(t, printed, syntax.Variant(syntax.LangPOSIX)), syntax.PrinterVariant(lang))

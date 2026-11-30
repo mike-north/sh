@@ -640,10 +640,11 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 			if r.Hdoc != nil {
 				// Only unquoted delimiters join physical lines; following tabs are data.
 				extra := extraIndenter{
-					bufWriter:   p.w,
-					baseIndent:  int(p.level + 1),
-					firstIndent: -1,
-					joinLines:   !doc.quoted,
+					bufWriter:            p.w,
+					baseIndent:           int(p.level + 1),
+					firstIndent:          -1,
+					joinLines:            !doc.quoted,
+					keepBareContinuation: p.lang == LangPOSIX || p.lang == LangAuto,
 				}
 				p.tabsPrinter = &Printer{
 					w: &extra,
@@ -1844,6 +1845,10 @@ type extraIndenter struct {
 	// preceding physical line, independently of the indentation baseline.
 	joinLines bool
 	continued bool
+
+	// Dash distinguishes a bare continuation at column one from an
+	// indented backslash in an otherwise empty line.
+	keepBareContinuation bool
 }
 
 func (e *extraIndenter) WriteByte(b byte) error {
@@ -1860,9 +1865,9 @@ func (e *extraIndenter) WriteByte(b byte) error {
 		}
 		e.continued = backslashes%2 != 0
 	}
-	if continued {
-		// Protect continuation data, including tabs on an otherwise empty
-		// line. Leave newline visible so tabwriter ends the row and retains
+	if continued || e.keepBareContinuation && e.continued && len(e.curLine) == 2 {
+		// Keep physical indentation where it affects the body, including
+		// tabs on an otherwise empty continued line. Leave newline visible so tabwriter ends the row and retains
 		// the existing alignment of subsequent logical lines.
 		e.bufWriter.WriteByte(tabwriter.Escape)
 		e.bufWriter.Write(e.curLine[:len(e.curLine)-1])
