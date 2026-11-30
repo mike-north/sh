@@ -67,6 +67,22 @@ func TestPrintHeredocDialect(t *testing.T) {
 	}
 }
 
+func TestPrintHeredocCutShortByBackquote(t *testing.T) {
+	t.Parallel()
+	const src = "printf \"<%s>\\n\" \"`cat <<'EOF'\nEOF\r\nlast`\"\n"
+	parser := NewParser()
+	printer := NewPrinter()
+	f, err := parser.Parse(strings.NewReader(src), "")
+	qt.Assert(t, qt.IsNil(err))
+	var first, second strings.Builder
+	qt.Assert(t, qt.IsNil(printer.Print(&first, f)))
+	qt.Check(t, qt.Equals(first.String(), "printf \"<%s>\\n\" \"$(cat <<'EOF'\nEOF\r\nlast\nEOF\n)\"\n"))
+	f, err = parser.Parse(strings.NewReader(first.String()), "")
+	qt.Assert(t, qt.IsNil(err))
+	qt.Assert(t, qt.IsNil(printer.Print(&second, f)))
+	qt.Check(t, qt.Equals(second.String(), "printf \"<%s>\\n\" \"$(\n\tcat <<'EOF'\nEOF\r\nlast\nEOF\n)\"\n"))
+}
+
 func TestPrintTabOnlyHeredocCloserAtEOF(t *testing.T) {
 	t.Parallel()
 	const src = "cat <<-''\n\r\n\t"
