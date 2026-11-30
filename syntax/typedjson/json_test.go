@@ -26,8 +26,9 @@ func TestRoundtripZsh(t *testing.T) {
 	t.Parallel()
 
 	// A reconstructed pattern word prints the same as a parsed one.
-	const src = "echo ${a[(r)foo[0-9]$((1,2))]}\n"
-	const want = "echo ${a[(r)foo[0-9]$((1, 2))]}\n"
+	const backquotes = "echo ${a[(r)`printf a\\]b`]}\n"
+	const src = "echo ${a[(r)foo[0-9]$((1,2))]}\n" + backquotes
+	const want = "echo ${a[(r)foo[0-9]$((1, 2))]}\n" + backquotes
 	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
 	node, err := parser.Parse(strings.NewReader(src), "")
 	qt.Assert(t, qt.IsNil(err))

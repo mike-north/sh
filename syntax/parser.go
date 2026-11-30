@@ -551,6 +551,8 @@ type Parser struct {
 	rxOpenParens   int
 	rxFirstPart    bool
 	zshSubBrackets int
+	zshSubQuoted   bool
+	zshSubscript   bool
 
 	accComs []Comment
 	curComs *[]Comment
@@ -618,6 +620,8 @@ func (p *Parser) reset() {
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
 	p.zshParam = false
+	p.zshSubQuoted = false
+	p.zshSubscript = false
 	p.openNodes = 0
 	p.recoveredErrors = 0
 	p.heredocs, p.buriedHdocs = p.heredocs[:0], 0
@@ -1320,7 +1324,8 @@ func (p *Parser) wordPart() WordPart {
 		pe := p.paramExp()
 		if pe == nil { // was not actually a parameter expansion, like: "foo$"
 			l := p.lit(p.pos, "$")
-			if p.zshDoubleQuoted() && (p.r == '(' || p.r == '[') && p.nextPos().Line() > p.pos.Line() {
+			separate := p.zshDoubleQuoted() || p.zshSubscript && p.quote == dblQuotes
+			if separate && (p.r == '(' || p.r == '[') && p.nextPos().Line() > p.pos.Line() {
 				// Keep the continuation between the literal parts so the
 				// printer can reproduce it without adding it to the value.
 				l.ValueEnd = posAddCol(p.pos, 1)
@@ -1382,9 +1387,10 @@ func (p *Parser) wordPart() WordPart {
 		}
 		p.ensureNoNested(p.pos)
 		cs := &CmdSubst{Left: p.pos, Backquotes: true}
+		doubleQuoted := p.quote == dblQuotes && !p.zshSubQuoted
 		old := p.preNested(subCmdBckquo)
 		p.openBquotes++
-		if old.quote == dblQuotes {
+		if doubleQuoted {
 			p.openBquoteDbls++
 		}
 
@@ -1401,7 +1407,7 @@ func (p *Parser) wordPart() WordPart {
 		}
 		p.postNested(old)
 		p.openBquotes--
-		if old.quote == dblQuotes {
+		if doubleQuoted {
 			p.openBquoteDbls--
 		}
 		cs.Right = p.pos
@@ -1485,10 +1491,15 @@ func (p *Parser) dblQuoted() *DblQuoted {
 	}
 	q := &alloc.quoted
 	old := p.quote
+	oldSubQuoted := p.zshSubQuoted
+	// Within a subscript's own double quotes, Zsh leaves an escaped
+	// double quote in the backquoted command for that command to parse.
+	p.zshSubQuoted = old == zshSubPattern
 	p.quote = dblQuotes
 	p.next()
 	q.Parts = p.wordParts(alloc.parts[:0])
 	p.quote = old
+	p.zshSubQuoted = oldSubQuoted
 	q.Right = p.pos
 	if !p.got(dblQuote) {
 		if p.recoverError() {
@@ -2063,6 +2074,8 @@ func (p *Parser) zshSubFlags() *FlagsArithm {
 		p.matchingErr(lparen, leftParen, rightParen)
 	}
 	zf.Flags = p.lit(p.pos, p.val)
+	oldSubscript := p.zshSubscript
+	p.zshSubscript = true
 	p.rune()
 	// Nested parameter expansions can have their own flagged subscripts.
 	oldBrackets := p.zshSubBrackets
@@ -2072,6 +2085,7 @@ func (p *Parser) zshSubFlags() *FlagsArithm {
 		zf.X = word
 	}
 	p.quote, p.zshSubBrackets = old, oldBrackets
+	p.zshSubscript = oldSubscript
 	return zf
 }
 

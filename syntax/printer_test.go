@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"testing/iotest"
 
 	"github.com/go-quicktest/qt"
-	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 func TestPrintFiles(t *testing.T) {
@@ -1482,8 +1482,8 @@ func TestZshReverseSubscript(t *testing.T) {
 		{"${a[(r)foo[[:alpha:]]]}", "L", []string{"foo[[:alpha:]]"}, "", ""},
 		{"${a[(r)foo", "", nil, "", ""},
 		{"${a[(r)$((1, 2))]}", "A", []string{"$((1, 2))"}, "", ""},
-		{"${a[(r)`printf ${b[1]}`]}", "C", []string{"`printf ${b[1]}`"}, "", "${a[(r)$(printf ${b[1]})]}"},
-		{"${a[(r)`printf a\\]b`]}", "C", []string{"`printf a\\]b`"}, "", "${a[(r)$(printf a\\]b)]}"},
+		{"${a[(r)`printf ${b[1]}`]}", "C", []string{"`printf ${b[1]}`"}, "", ""},
+		{"${a[(r)`printf a\\]b`]}", "C", []string{"`printf a\\]b`"}, "", ""},
 		{"${a[(r)[${b[1]},]]}", "LPL", []string{"[", "${b[1]}", ",]"}, "", ""},
 		{"${a[(r)(foo?|bar)#~^foo7]}", "L", []string{"(foo?|bar)#~^foo7"}, "", ""},
 		{"${a[(r)café$needle]}", "LP", []string{"café", "$needle"}, "", ""},
@@ -1622,10 +1622,78 @@ func TestZshReverseSubscript(t *testing.T) {
 				if err != nil {
 					t.Fatalf("KeepPadding(%t): reparse %q: %v", padding, printed, err)
 				}
-				// Like other words, patterns print backquotes as dollar-parentheses.
-				qt.Check(t, qt.CmpEquals(reparsed, file, cmpOpt,
-					cmpopts.IgnoreFields(CmdSubst{}, "Backquotes")),
+				qt.Check(t, qt.CmpEquals(reparsed, file, cmpOpt),
 					qt.Commentf("KeepPadding(%t) printed %q", padding, printed))
+			}
+		})
+	}
+}
+
+func TestZshReverseSubscriptSemantics(t *testing.T) {
+	t.Parallel()
+	patterns := func(file *File) []*FlagsArithm {
+		var flags []*FlagsArithm
+		Walk(file, func(node Node) bool {
+			if flag, ok := node.(*FlagsArithm); ok {
+				flags = append(flags, flag)
+			}
+			return true
+		})
+		return flags
+	}
+	cases := []struct {
+		name, source, want string
+	}{
+		{"backquoted bracket", "a=('a]b')\nprintf '<%s>\\n' ${a[(r)`printf a\\]b`]}\n", "<a]b>\n"},
+		{"single-quoted bracket", "a=('a]b')\nprintf '<%s>\\n' ${a[(r)`printf %s 'a\\]b'`]}\n", "<a]b>\n"},
+		{"double-quoted bracket", "a=('a]b')\nprintf '<%s>\\n' ${a[(r)`printf %s \"a\\]b\"`]}\n", "<a]b>\n"},
+		{"nested backquotes", "a=('a]b')\nprintf '<%s>\\n' ${a[(r)`printf \\`printf \\\\\\`printf a\\]b\\\\\\`\\``]}\n", "<a]b>\n"},
+		{"escaped quote in a quoted pattern", "a=('\"foo\"' '\"\"foo\"\"')\nprintf '<%s>\\n' ${a[(r)\"`printf %s \\\"foo\\\"`\"]}\n", "<\"\"foo\"\">\n"},
+		{"backslash before a literal dollar", "a=('$b' other); b=other\nprintf '<%s>\\n' ${a[(r)`printf %s '\\$b'`]}\n", "<$b>\n"},
+		{"escaped comma in a nested command", "a=('a,b' 'a\\,b')\nprintf '<%s>\\n' ${a[(r)$(printf a\\,b)]}\n", "<a,b>\n"},
+		{"quoted escaped comma in a nested command", "a=('a,b' 'a\\,b')\nprintf '<%s>\\n' ${a[(r)$(printf %s \"a\\,b\")]}\n", "<a\\,b>\n"},
+		{"escaped bracket in a nested parameter", "a=('a]b'); unset missing\nprintf '<%s>\\n' ${a[(r)${missing:-a\\]b}]}\n", "<a]b>\n"},
+		{"literal dollar in a nested quote", "a=(changed); foo() { printf '%s' changed; }\nprintf '<%s>\\n' \"${a[(r)$(printf %s \"$\\\n(foo)\")]}\"\n", "<>\n"},
+		{"parameter followed by a bracket class", "a=(fooa); b=(foo)\nprintf '<%s>\\n' ${a[(r)${b}[ab]]}\n", "<fooa>\n"},
+		{"backquoted heredoc in a dash heredoc", "a=('a]b')\nif true; then\ncat <<-OUTER\n${a[(r)`cat <<INNER\na\\]b\nINNER\n`]}\nOUTER\nfi\n", "a]b\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parser := NewParser(Variant(LangZsh))
+			file, err := parser.Parse(strings.NewReader(tc.source), "")
+			qt.Assert(t, qt.IsNil(err))
+			wantPatterns := patterns(file)
+			qt.Assert(t, qt.HasLen(wantPatterns, 1))
+
+			formats := []struct {
+				name string
+				opts []PrinterOption
+			}{
+				{"default", nil},
+				{"padding", []PrinterOption{KeepPadding(true)}},
+				{"minify", []PrinterOption{Minify(true)}},
+			}
+			for _, format := range formats {
+				t.Run(format.name, func(t *testing.T) {
+					printer := NewPrinter(append([]PrinterOption{printerVariant(LangZsh)}, format.opts...)...)
+					printed, err := strPrint(printer, file)
+					qt.Assert(t, qt.IsNil(err))
+					got, err := parser.Parse(iotest.OneByteReader(strings.NewReader(printed)), "")
+					qt.Assert(t, qt.IsNil(err), qt.Commentf("printed %q", printed))
+					qt.Check(t, qt.CmpEquals(patterns(got), wantPatterns, cmpOpt), qt.Commentf("printed %q", printed))
+
+					t.Run("zsh", func(t *testing.T) {
+						shell := externalShells[LangZsh]
+						shell.require(t)
+						for _, program := range []string{tc.source, printed} {
+							cmd := exec.Command(shell.cmd, "-f")
+							cmd.Stdin = strings.NewReader(program)
+							output, err := cmd.CombinedOutput()
+							qt.Assert(t, qt.IsNil(err), qt.Commentf("%q produced %q", program, output))
+							qt.Check(t, qt.Equals(string(output), tc.want), qt.Commentf("program %q", program))
+						}
+					})
+				})
 			}
 		})
 	}

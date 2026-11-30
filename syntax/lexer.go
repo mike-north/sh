@@ -6,6 +6,7 @@ package syntax
 import (
 	"bytes"
 	"io"
+	"math/bits"
 	"unicode/utf8"
 )
 
@@ -54,6 +55,16 @@ func bquoteEscaped(b byte) bool {
 	return false
 }
 
+func (p *Parser) backquoteEscapeLimit(depth int) int {
+	if !p.zshSubscript {
+		return depth
+	}
+	// Each enclosing backquote pair removes one layer of quoting. The
+	// innermost backtick needs one more backslash than twice the previous
+	// layer's count. Saturate at the largest run a reader can supply.
+	return int((uint(1) << min(depth, bits.UintSize-1)) - 1)
+}
+
 // Sentinel rune values used by [Parser.rune]. They are above [utf8.MaxRune]
 // so that they can never collide with runes decoded from the input.
 const (
@@ -97,9 +108,10 @@ retry:
 				goto retry
 			}
 		case '\\':
+			quoteLimit := p.backquoteEscapeLimit(p.openBquotes)
 			// Backquotes remove an unescaped backslash-newline before
 			// parsing their contents, even inside a quoted heredoc.
-			if bquotes < p.openBquotes && p.peek() == '\n' {
+			if bquotes < quoteLimit && p.peek() == '\n' {
 				p.bsp++
 				p.line++
 				p.col = 1
@@ -115,11 +127,10 @@ retry:
 			// TODO: why is this necessary to ensure correct position info?
 			p.readEOF = false
 			if p.openBquotes > 0 && p.bsp < uint(len(p.bs)) &&
-				((bquotes < p.openBquotes && bquoteEscaped(p.bs[p.bsp])) ||
+				((bquotes < quoteLimit && bquoteEscaped(p.bs[p.bsp])) ||
 					// Backquotes within double quotes also escape double quotes.
-					(bquotes < p.openBquoteDbls && p.bs[p.bsp] == '"')) {
-				// We turn backquote command substitutions into $(),
-				// so we remove the extra backslashes needed by the backquotes.
+					(bquotes < p.backquoteEscapeLimit(p.openBquoteDbls) && p.bs[p.bsp] == '"')) {
+				// Remove the escape layer before tokenizing the command body.
 				bquotes++
 				p.col++
 				goto retry
@@ -127,6 +138,9 @@ retry:
 		}
 		if b == '`' {
 			p.lastBquoteEsc = bquotes
+			if p.zshSubscript {
+				p.lastBquoteEsc = bits.TrailingZeros(uint(bquotes) + 1)
+			}
 		}
 		if p.litBs != nil {
 			p.litBs = append(p.litBs, b)

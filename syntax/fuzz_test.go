@@ -109,6 +109,9 @@ func FuzzParsePrint(f *testing.F) {
 		"echo ${a[(r)$(printf a,b)]}",
 		"echo ${a[(r)$((1,2))]}",
 		"echo ${a[(r)`printf a,b`]}",
+		"echo ${a[(r)`printf a\\]b`]}",
+		"echo ${a[(r)\"`printf %s \\\"foo\\\"`\"]}",
+		"echo ${a[(r)$(printf %s \"$\\\n(foo)\")]}",
 		`echo ${a[(r)"a]b"]}`,
 		"echo ${a[(r)a\\,b]}",
 	} {
