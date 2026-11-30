@@ -506,7 +506,7 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	}
 
 	prefix := r.Op.String()
-	separate := !continued && !p.spaceRedirects && r.Op == Hdoc && strings.HasPrefix(text, "-")
+	separate := !continued && !p.spaceRedirects && r.Op == Hdoc && len(text) > 0 && (text[0] == '-' || text[0] == '<')
 	if continued || p.spaceRedirects || separate {
 		prefix += " "
 	}

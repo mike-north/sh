@@ -33,8 +33,12 @@ exec shfmt --from-json
 cmp stdout zsh.sh
 
 stdin zsh-leading-range.sh
-! exec shfmt -ln=zsh
-stderr 'invalid printed heredoc operator'
+exec shfmt -ln=zsh
+cmp stdout zsh-leading-range.sh
+cp stdout formatted.sh
+stdin formatted.sh
+exec shfmt -ln=zsh
+cmp stdout zsh-leading-range.sh
 
 -- posix.sh --
 cat <<$'X'
