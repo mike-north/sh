@@ -1605,21 +1605,36 @@ zshPrefixLoop:
 				break
 			}
 			p.rune()
-			pe.Length = longParamNameStart(p.skipEscNewl())
-			if !pe.Length {
-				pe.Param = p.singleRuneLit(lengthPos, "#")
-			} else if p.r == '#' && p.lang.in(LangZsh) {
-				pos := p.nextPos()
-				p.rune()
-				if paramNameRune(p.skipEscNewl()) {
-					// Zsh reads ${##pattern} as prefix removal with
-					// an omitted parameter. This also keeps the base's
-					// reading when a continuation precedes the hashes.
-					pe.Length = false
-					return p.paramExpWithOp(pe, old, lengthPos, dblHash)
+			if r := p.skipEscNewl(); r != '#' {
+				pe.Length = longParamNameStart(r)
+				if !pe.Length {
+					pe.Param = p.singleRuneLit(lengthPos, "#")
 				}
-				pe.Param = p.singleRuneLit(pos, "#")
+				break
 			}
+
+			hashPos := p.nextPos()
+			p.rune()
+			if r := p.skipEscNewl(); r == '}' || r == runeEOF {
+				// ${##} is the length of the argument count.
+				pe.Length = true
+				pe.Param = p.singleRuneLit(hashPos, "#")
+				break
+			}
+			if p.lang.in(LangZsh) {
+				// Zsh permits an omitted parameter before ##. Keep
+				// the entire pattern after that operator as the operand.
+				return p.paramExpWithOp(pe, old, lengthPos, dblHash)
+			}
+			// The first hash is the special parameter; the next one
+			// or two hashes form the prefix-removal operator.
+			pe.Param = p.singleRuneLit(lengthPos, "#")
+			op := hash
+			if p.r == '#' {
+				p.rune()
+				op = dblHash
+			}
+			return p.paramExpWithOp(pe, old, hashPos, op)
 		case '%', '+':
 			if pe.Short {
 				if p.r == '+' && p.shortParamNameStart() {

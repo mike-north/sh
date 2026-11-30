@@ -482,7 +482,7 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 		{"!foo", langBashLike | LangMirBSDKorn, false},
 		{"!foo@", langBashLike, false},
 		{"!foo*", langBashLike, false},
-		{"##X", LangZsh, false},
+		{"##X", langResolvedVariants, false},
 		{"##", langResolvedVariants, false},
 		{"%foo", LangMirBSDKorn, false},
 		{"+foo", LangZsh, false},
@@ -534,25 +534,72 @@ func TestContinuedParameterDisambiguation(t *testing.T) {
 
 func TestContinuedHashParameterOperators(t *testing.T) {
 	t.Parallel()
+	const command = "unset X; set -- 1 2; printf '<%s>\\n' "
 	for _, tc := range []struct {
-		suffix, printed string
+		pattern          string
+		want             [3]string
+		zshRejectsSingle bool
 	}{
-		{"-A", "#-A"},
-		{"?failed", "#?failed"},
-		{"#X", ""},
+		{"X", [3]string{"0", "2", "2"}, false},
+		{"-A", [3]string{"2", "2", "2"}, true},
+		{"?failed", [3]string{"2", "2", "2"}, true},
+		{"#X", [3]string{"2", "2", "2"}, false},
+		{"", [3]string{"2", "1", "2"}, false},
+		{"2", [3]string{"1", "", ""}, false},
 	} {
-		t.Run(tc.suffix, func(t *testing.T) {
-			p := NewParser(Variant(LangZsh))
-			src := "echo \"${\\\n##" + tc.suffix + "}\"\n"
-			f, err := p.Parse(newStrictReader(src), "")
-			if tc.printed == "" {
-				qt.Check(t, qt.IsNotNil(err))
-				return
+		for i, prefix := range []string{"#", "##", "###"} {
+			exp := prefix + tc.pattern
+			for lang := range langResolvedVariants.bits() {
+				t.Run(lang.String()+"/"+exp, func(t *testing.T) {
+					parser := NewParser(Variant(lang))
+					printer := NewPrinter()
+					source := func(continuation string) string {
+						return command + "\"${" + continuation + exp + "}\"\n"
+					}
+					compact, err := parser.Parse(newStrictReader(source("")), "")
+					qt.Assert(t, qt.IsNil(err))
+					if lang == LangZsh && i > 0 && exp != "##" {
+						pe := compact.Stmts[2].Cmd.(*CallExpr).Args[2].Parts[0].(*DblQuoted).Parts[0].(*ParamExp)
+						qt.Check(t, qt.IsNil(pe.Param))
+						qt.Assert(t, qt.IsNotNil(pe.Exp))
+						qt.Check(t, qt.Equals(pe.Exp.Op, RemLargePrefix))
+						qt.Check(t, qt.Equals(pe.Exp.Word.Lit(), exp[2:]))
+					}
+					for _, continued := range []string{"", "\\\n"} {
+						sources := []string{source(continued)}
+						for pass := range 3 {
+							f, err := parser.Parse(iotest.OneByteReader(newStrictReader(sources[pass])), "")
+							msg := qt.Commentf("format %d: %q", pass, sources[pass])
+							qt.Assert(t, qt.IsNil(err), msg)
+							qt.Check(t, qt.CmpEquals(f, compact, cmpOpt), msg)
+							if pass < 2 {
+								printed, err := strPrint(printer, f)
+								qt.Assert(t, qt.IsNil(err), msg)
+								sources = append(sources, printed)
+							}
+						}
+						qt.Check(t, qt.Equals(sources[2], sources[1]))
+						t.Run("shell", func(t *testing.T) {
+							dir := t.TempDir()
+							for pass, src := range sources {
+								got, stderr, err := runEscapeEdgeShell(t, lang, dir, src)
+								msg := qt.Commentf("format %d: %q", pass, src)
+								if lang == LangZsh && i == 0 && tc.zshRejectsSingle {
+									var exitErr *exec.ExitError
+									qt.Assert(t, qt.ErrorAs(err, &exitErr), msg)
+									qt.Check(t, qt.Equals(exitErr.ExitCode(), 1), msg)
+									qt.Check(t, qt.HasLen(got, 0), msg)
+									qt.Check(t, qt.IsTrue(strings.Contains(stderr, "bad substitution")), msg)
+								} else {
+									qt.Assert(t, qt.IsNil(err), qt.Commentf("format %d: %s", pass, stderr))
+									qt.Check(t, qt.Equals(stderr, ""), msg)
+									qt.Check(t, qt.Equals(string(got), "<"+tc.want[i]+">\n"), msg)
+								}
+							}
+						})
+					}
+				})
 			}
-			qt.Assert(t, qt.IsNil(err))
-			printed, err := strPrint(NewPrinter(), f)
-			qt.Assert(t, qt.IsNil(err))
-			qt.Check(t, qt.Equals(printed, "echo \"${"+tc.printed+"}\"\n"))
-		})
+		}
 	}
 }
