@@ -4698,6 +4698,7 @@ func TestHeredocCutShortAtEOF(t *testing.T) {
 		{"leading empty line", "cat <<-'EOF'\n\nEOF\r\nlast", "\nEOF\r\nlast\n"},
 		{"leading tab-only and empty line", "cat <<-'EOF'\n\t\n\nEOF\r\nlast", "\n\nEOF\r\nlast\n"},
 		{"already ends in newline", "cat <<'EOF'\nEOF\r\nlast\n", "EOF\r\nlast\n"},
+		{"tab-only line after an ignored NUL", "cat <<-'EOF'\nEOF\r\n\x00\t", "EOF\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -278,3 +278,34 @@ func TestRoundtrip(t *testing.T) {
 		})
 	}
 }
+
+func TestHeredocSavedTrees(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want, printErr string
+	}{
+		{"old-legacy-dollar", "cat <<\"\\$\"\nbody\n$\n$\nprintf \"after\\n\"\n", ""},
+		{"old-legacy-question", "cat <<$'\\?'\nbody\n?\n?\nprintf 'after\\n'\n", ""},
+		{"old-01", "", "heredoc delimiter contains a Bash quoting byte"},
+		{"old-7f", "", "heredoc delimiter contains a Bash quoting byte"},
+		{"base-bash-eof", "cat <<'EOF'\nEOF\r\nlast\nEOF\n", ""},
+		{"base-legacy-dollar", "cat <<\"\\$\"\nbody\n\\$\n$\nprintf \"after\\n\"\n", ""},
+		{"base-legacy-question", "cat <<$'\\?'\nbody\n\\?\n?\nprintf 'after\\n'\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := os.ReadFile("testdata/heredoc/" + tc.name + ".json")
+			qt.Assert(t, qt.IsNil(err))
+			node, err := typedjson.Decode(bytes.NewReader(encoded))
+			qt.Assert(t, qt.IsNil(err))
+			var printed strings.Builder
+			err = syntax.NewPrinter().Print(&printed, node)
+			if tc.printErr != "" {
+				qt.Check(t, qt.ErrorMatches(err, tc.printErr))
+				return
+			}
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(printed.String(), tc.want))
+		})
+	}
+}
