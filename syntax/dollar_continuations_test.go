@@ -143,10 +143,13 @@ func TestZshKeywordFunctionParserDivergences(t *testing.T) {
 		"function f \\\np/$ () { :; }\n",
 		"function f  \np/$ () { :; }\n",
 	} {
-		file, err := parser.Parse(strings.NewReader(source), "")
-		qt.Assert(t, qt.IsNil(err))
+		file := parseContinuation(t, syntax.LangZsh, source)
 		out := []*bytes.Buffer{&joined, &separated}[i]
 		qt.Assert(t, qt.IsNil(typedjson.Encode(out, file)))
+		printed := formatContinuation(t, syntax.LangZsh, file)
+		qt.Check(t, qt.Equals(printed, "function f p/$ () { :; }\n"))
+		reparsed := parseContinuation(t, syntax.LangZsh, printed)
+		qt.Check(t, qt.Equals(formatContinuation(t, syntax.LangZsh, reparsed), printed))
 	}
 	qt.Check(t, qt.Equals(joined.String(), separated.String()))
 }
