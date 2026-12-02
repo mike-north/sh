@@ -24,7 +24,7 @@ type PrinterOption func(*Printer)
 
 // printerVariant sets the shell language used to format heredocs.
 // By default, or with [LangAuto], the printer selects a compatible variant
-// to read back each delimiter and uses Bash behavior for bodies cut short at EOF.
+// to read back each delimiter.
 func printerVariant(lang LangVariant) PrinterOption {
 	if lang != LangAuto {
 		lang = lang.parserVariant()
@@ -135,7 +135,7 @@ func NewPrinter(opts ...PrinterOption) *Printer {
 //
 // The node types supported at the moment are [*File], [*Stmt], [*Word], [*Assign], any
 // [Command] node, and any WordPart node. A trailing newline will only be printed
-// when a [*File] is used, except for an unterminated POSIX or Zsh heredoc.
+// when a [*File] is used, except when the source ends inside a heredoc body.
 func (p *Printer) Print(w io.Writer, node Node) error {
 	p.reset()
 
@@ -205,12 +205,16 @@ type bufWriter interface {
 	Flush() error
 }
 
-type heredocWordWriter struct{ *bufio.Writer }
+type heredocWordWriter struct {
+	*bufio.Writer
+	collapseContinuations bool
+}
 
 type pendingHeredoc struct {
 	redirect *Redirect
 	stop     string
 	quoted   bool
+	partial  bool
 }
 
 type colCounter struct {
@@ -482,6 +486,54 @@ func heredocVariant(w *Word) LangVariant {
 	return lang
 }
 
+// savedHeredocCloser reports whether an older tree recorded a body extending
+// through its closer, despite omitting ClosePos.
+func savedHeredocCloser(r *Redirect, stop []byte) bool {
+	if r.Hdoc == nil {
+		return r.OpPos.IsValid()
+	}
+	if !r.Hdoc.Pos().IsValid() || !r.Hdoc.End().IsValid() {
+		return false
+	}
+	value := r.Hdoc.Lit()
+	tail := value[strings.LastIndexByte(value, '\n')+1:]
+	if tail != "" && (r.Op != DashHdoc || strings.Trim(tail, "\t") != "") {
+		// A saved closer could leave tabs from <<-, but could not leave
+		// other body bytes on its line. Source gaps can come from NULs.
+		return false
+	}
+	bodyStart, bodyEnd := r.Hdoc.Pos(), r.Hdoc.End()
+	if strings.Contains(value, "\r\n") && bodyStart.Line() > 0 &&
+		bodyEnd.Line() == bodyStart.Line()+uint(strings.Count(value, "\n")) {
+		// The old parser discarded CRLF before matching. A physical
+		// CRLF lookalike in the body is evidence that the newer parser
+		// retained a partial body, even if its last line is all tabs.
+		lookalike := string(stop) + "\r"
+		for line := range strings.SplitSeq(value, "\n") {
+			if r.Op == DashHdoc {
+				line = strings.TrimLeft(line, "\t")
+			}
+			if line == lookalike {
+				return false
+			}
+		}
+	}
+	start, end := bodyStart.Offset(), bodyEnd.Offset()
+	return end >= start && end-start >= uint(len(value)+len(stop)) &&
+		r.Hdoc.End().Col() > uint(len(stop))
+}
+
+func partialHeredoc(r *Redirect, quoted bool, stop []byte) bool {
+	if !quoted || r.ClosePos.IsValid() || !r.OpPos.IsValid() {
+		return false
+	}
+	if r.Hdoc == nil || len(r.Hdoc.Parts) == 0 {
+		return r.hdocInfo&internal.HeredocPartial != 0
+	}
+	_, literal := r.Hdoc.Parts[0].(*Lit)
+	return len(r.Hdoc.Parts) == 1 && literal && (r.hdocInfo&internal.HeredocPartial != 0 || !savedHeredocCloser(r, stop))
+}
+
 func (p *Printer) heredocWord(r *Redirect) error {
 	if r.Word == nil || len(r.Word.Parts) == 0 {
 		return errors.New("missing heredoc delimiter word")
@@ -508,12 +560,16 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	}
 	var opening strings.Builder
 	w := p.w
-	p.w = &heredocWordWriter{bufio.NewWriterSize(&opening, 128)}
+	nested := hasHeredocIndent(w)
+	p.w = &heredocWordWriter{
+		Writer:                bufio.NewWriterSize(&opening, 128),
+		collapseContinuations: nested,
+	}
 	p.word(r.Word)
 	p.w.Flush()
 	p.w = w
 	text := opening.String()
-	if hasHeredocIndent(w) && strings.ContainsRune(text, '\n') {
+	if nested && strings.ContainsRune(text, '\n') {
 		return errors.New("cannot reindent a multiline heredoc delimiter inside a tab-stripping heredoc")
 	}
 
@@ -527,12 +583,19 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	}
 	lang := p.lang
 	if lang == LangAuto {
-		lang = heredocVariant(r.Word)
+		if r.hdocInfo&internal.HeredocZsh != 0 || strings.ContainsRune(text, '\x00') {
+			lang = LangZsh
+		} else {
+			lang = heredocVariant(r.Word)
+		}
 	}
 	Variant(lang)(p.delimiterParser)
 	stop, quoted, nonASCIIUnicode, err := p.delimiterParser.parsePrintedHeredocDelimiter(prefix, text, r, p.lang == LangAuto)
 	if err != nil {
 		return err
+	}
+	if nonASCIIUnicode && bareHeredocCR(r.Word) {
+		return errors.New("carriage return in heredoc delimiter")
 	}
 	if nonASCIIUnicode && r.OpPos.IsValid() && !r.ClosePos.IsValid() {
 		// Bash may already have closed the source heredoc on an escape
@@ -544,7 +607,15 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	}
 	p.writeLit(text)
 	p.wantSpace = spaceRequired
-	p.pendingHdocs = append(p.pendingHdocs, pendingHeredoc{r, string(stop), quoted})
+	legacyStop := stop
+	if quoted && !r.ClosePos.IsValid() && r.hdocInfo&internal.HeredocPartial == 0 {
+		legacyStop = legacyHeredocDelimiter(r.Word)
+	}
+	partial := partialHeredoc(r, quoted, legacyStop)
+	if !partial && !r.ClosePos.IsValid() && savedHeredocCloser(r, legacyStop) {
+		stop = legacyStop
+	}
+	p.pendingHdocs = append(p.pendingHdocs, pendingHeredoc{r, string(stop), quoted, partial})
 	return nil
 }
 
@@ -629,7 +700,6 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 	newLevel := p.level
 	p.level = p.lastLevel
 
-	preserveEOF := atEOF && p.lang.in(LangPOSIX|LangZsh)
 	keptEOF := false
 	for i, doc := range hdocs {
 		r := doc.redirect
@@ -637,14 +707,18 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 		p.w.WriteByte('\n')
 		p.wantSpace = spaceWritten
 		p.wantNewline, p.mustNewline = false, false
-		if preserveEOF && i == len(hdocs)-1 && doc.quoted && r.OpPos.IsValid() && hdocNeedsNewline(r) {
-			// Dash and Zsh deliver these bytes without a final newline.
-			// Printing a closing line would require changing the body.
-			if body := r.Hdoc.Lit(); body != "" {
-				p.writeLit(body)
-				keptEOF = true
-				break
+		if atEOF && i == len(hdocs)-1 && doc.partial {
+			restoreIndent := withoutHeredocIndent(&p.w)
+			if r.Hdoc != nil {
+				p.writeLit(r.Hdoc.Lit())
 			}
+			if restoreIndent != nil {
+				// Even on its own line, the closing backquote is still
+				// immediately after the body, where tabs would be data.
+				restoreIndent(true)
+			}
+			keptEOF = true
+			break
 		}
 		if r.Op == DashHdoc && p.indentSpaces == 0 && !p.minify {
 			if r.Hdoc != nil {
@@ -654,7 +728,7 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 					baseIndent:           int(p.level + 1),
 					firstIndent:          -1,
 					joinLines:            !doc.quoted,
-					keepBareContinuation: p.lang == LangPOSIX || p.lang == LangAuto,
+					keepBareContinuation: p.lang.in(LangPOSIX|LangZsh) || p.lang == LangAuto,
 				}
 				p.tabsPrinter = &Printer{
 					w:            &extra,
@@ -687,7 +761,7 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 			}
 			p.writeLit(doc.stop)
 			if restoreIndent != nil {
-				restoreIndent()
+				restoreIndent(false)
 			}
 		}
 		if r.Hdoc != nil {
@@ -729,7 +803,8 @@ func hdocNeedsNewline(r *Redirect) bool {
 		return false
 	}
 	lit, ok := r.Hdoc.Parts[len(r.Hdoc.Parts)-1].(*Lit)
-	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, r.Op == DashHdoc, lit.Pos().Offset(), lit.End().Offset())
+	legacyTabs := r.Op == DashHdoc && r.hdocInfo&internal.HeredocPartial == 0
+	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, legacyTabs, lit.Pos().Offset(), lit.End().Offset())
 }
 
 // newline prints between zero and two newlines.
@@ -983,11 +1058,16 @@ func (p *Printer) dblQuoted(dq *DblQuoted) {
 		p.w.WriteByte('$')
 	}
 	p.w.WriteByte('"')
+	capture, _ := p.w.(*heredocWordWriter)
+	collapse := capture != nil && capture.collapseContinuations
 	if len(dq.Parts) > 0 {
+		singleLine := p.singleLine
+		p.singleLine = singleLine || collapse
 		p.wordParts(dq.Parts, true)
+		p.singleLine = singleLine
 	}
-	// Add any trailing escaped newlines.
-	for p.line < dq.Right.Line() {
+	// Add any trailing escaped newlines outside heredoc openers.
+	for !collapse && p.line < dq.Right.Line() {
 		p.w.WriteString("\\\n")
 		p.line++
 	}
@@ -1116,7 +1196,31 @@ func (p *Printer) paramWord(w *Word) {
 	}
 }
 
+func hasPartialHeredoc(cs *CmdSubst) bool {
+	if len(cs.Stmts) == 0 || !cs.Right.IsValid() {
+		return false
+	}
+	partial := false
+	Walk(cs.Stmts[len(cs.Stmts)-1], func(node Node) bool {
+		switch n := node.(type) {
+		case *CmdSubst, *ProcSubst:
+			// Each substitution checks its own heredocs.
+			return false
+		case *Redirect:
+			if n.Word == nil {
+				return false
+			}
+			if n.Hdoc != nil && n.Hdoc.End() == cs.Right && !n.ClosePos.IsValid() {
+				partial = partialHeredoc(n, true, legacyHeredocDelimiter(n.Word))
+			}
+		}
+		return !partial
+	})
+	return partial
+}
+
 func (p *Printer) cmdSubst(cs *CmdSubst) {
+	partial := cs.Backquotes && hasPartialHeredoc(cs)
 	switch {
 	case cs.TempFile:
 		p.w.WriteString("${")
@@ -1129,8 +1233,8 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
 		p.wantSpace = spaceNotRequired
 		p.semiRsrv("}", cs.Right)
-	case cs.Backquotes && p.zshSubscript:
-		p.backquotedSubst(cs)
+	case cs.Backquotes && (p.zshSubscript || partial):
+		p.backquotedSubst(cs, partial)
 	// Special case: `# inline comment`
 	case cs.Backquotes && len(cs.Stmts) == 0 &&
 		len(cs.Last) == 1 && cs.Right.Line() == p.line:
@@ -1144,32 +1248,31 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		} else {
 			p.wantSpace = spaceNotRequired
 		}
-		if cs.Backquotes && len(cs.Stmts) > 0 && cs.Right.IsValid() {
-			// Place the command where it will be once its missing closer
-			// has been printed, even if it originally followed the backquote.
-			for node := range Preorder(cs.Stmts[len(cs.Stmts)-1]) {
-				if r, ok := node.(*Redirect); ok && r.Hdoc != nil &&
-					!r.ClosePos.IsValid() && r.Hdoc.End() == cs.Right {
-					p.wantNewline = true
-					break
-				}
-			}
-		}
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
 		p.closingParen(cs.Stmts, cs.Last, cs.Left, cs.Right)
 	}
 }
 
-func (p *Printer) backquotedSubst(cs *CmdSubst) {
+func (p *Printer) backquotedSubst(cs *CmdSubst, partial bool) {
 	p.w.WriteByte('`')
 	w := backquoteWriter{bufWriter: p.w}
 	p.w = &w
 	p.wantSpace = spaceNotRequired
-	p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
+	closing := cs.Right
+	if partial {
+		// Leave the inline comment queued so the partial flush can emit
+		// it at the opener without inserting a synthetic closer.
+		closing = Pos{}
+	}
+	p.nestedStmts(cs.Stmts, cs.Last, closing)
 	p.wantSpace = spaceNotRequired
-	p.spacePad(cs.Right)
-	if len(p.pendingHdocs) > 0 || !p.minify {
-		p.newlines(cs.Right)
+	if partial {
+		p.flushHeredocs(true)
+	} else {
+		p.spacePad(cs.Right)
+		if len(p.pendingHdocs) > 0 || !p.minify {
+			p.newlines(cs.Right)
+		}
 	}
 	p.w = w.bufWriter
 	if w.backslash {
@@ -1977,8 +2080,8 @@ type extraIndenter struct {
 	firstChange int
 	curLine     []byte
 
-	// Joining applies only to unquoted heredocs. continued describes the
-	// preceding physical line, independently of the indentation baseline.
+	// Joining applies only to unquoted heredocs. continued also covers
+	// the end of a partial body printed while the indenter was bypassed.
 	joinLines bool
 	continued bool
 
@@ -1993,6 +2096,7 @@ func (e *extraIndenter) WriteByte(b byte) error {
 		return nil
 	}
 	continued := e.continued
+	e.continued = false
 	if e.joinLines {
 		// Pairs quote each other; only an odd trailing run escapes newline.
 		backslashes := 0
@@ -2001,7 +2105,12 @@ func (e *extraIndenter) WriteByte(b byte) error {
 		}
 		e.continued = backslashes%2 != 0
 	}
-	if continued || e.keepBareContinuation && e.continued && len(e.curLine) == 2 {
+	if e.keepBareContinuation && e.continued && len(e.curLine) == 2 {
+		e.bufWriter.Write(e.curLine)
+		e.curLine = e.curLine[:0]
+		return nil
+	}
+	if continued {
 		// Keep physical indentation where it affects the body, including
 		// tabs on an otherwise empty continued line. Leave newline visible so tabwriter ends the row and retains
 		// the existing alignment of subsequent logical lines.
@@ -2083,15 +2192,19 @@ func hasHeredocIndent(w bufWriter) bool {
 
 // withoutHeredocIndent bypasses the indenters while retaining any backquote
 // escaping. Call it at a line boundary, when the indenters have no buffered
-// output. The returned function restores the writer chain, if it changed.
-func withoutHeredocIndent(w *bufWriter) func() {
+// output. The returned function restores the writer chain and can suppress
+// indentation on the line where writing resumes.
+func withoutHeredocIndent(w *bufWriter) func(keepLine bool) {
 	switch wrapped := (*w).(type) {
 	case *extraIndenter:
 		*w = wrapped.bufWriter
 		restore := withoutHeredocIndent(w)
-		return func() {
+		return func(keepLine bool) {
 			if restore != nil {
-				restore()
+				restore(keepLine)
+			}
+			if keepLine {
+				wrapped.continued = true
 			}
 			*w = wrapped
 		}

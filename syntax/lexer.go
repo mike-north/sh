@@ -107,9 +107,12 @@ retry:
 		p.bsp++
 		switch b {
 		case '\x00':
-			// Ignore null bytes while parsing, like bash.
-			p.col++
-			goto retry
+			// Zsh preserves NULs in here-document data and delimiters.
+			if p.lang != LangZsh || !p.inHeredocBody() &&
+				p.quote != hdocWord && (p.quote != dblQuotes || !p.forbidNested) {
+				p.col++
+				goto retry
+			}
 		case '\r':
 			p.readCRs++
 			if p.r == '\\' && (p.litBs == nil || !p.litKeepCR) {
@@ -118,7 +121,7 @@ retry:
 				p.unquotedEscapedCR = true
 			}
 			// Keep an escaped CR and the CR of a literal heredoc delimiter.
-			if p.r != '\\' && p.peek() == '\n' && !p.heredocKeepsCR() {
+			if p.r != '\\' && p.peek() == '\n' && !p.inHeredocBody() {
 				p.crlf = true
 				if p.litBs != nil && p.litKeepCR {
 					p.litBs = append(p.litBs, '\r')
@@ -194,11 +197,10 @@ func (p *Parser) skipEscNewl() rune {
 	return p.r
 }
 
-// A delimiter with a literal trailing CR must match the CR on its closing
-// line. Read its body without CRLF normalization as well.
-func (p *Parser) heredocKeepsCR() bool {
-	return p.quote&(hdocBody|hdocBodyTabs) != 0 &&
-		len(p.hdocStops) > 0 && bytes.HasSuffix(p.hdocStops[len(p.hdocStops)-1], []byte{'\r'})
+// In a heredoc body CR is data, including on a potential closing line.
+func (p *Parser) inHeredocBody() bool {
+	return !p.parsingDoc && p.quote&(hdocBody|hdocBodyTabs) != 0 &&
+		len(p.hdocStops) > 0 && p.hdocStops[len(p.hdocStops)-1] != nil
 }
 
 // fill reads more bytes from the input src into readBuf.
@@ -368,6 +370,9 @@ skipSpace:
 			p.tok = _EOF
 			return false
 		case ' ', '\t', '\r', escNewl:
+			if r == '\r' && p.scanningHeredocWord() {
+				break skipSpace
+			}
 			switch r {
 			case '\r':
 				p.crSplitHeredoc = p.crSplitHeredoc || p.scanningHeredocWord()
@@ -377,6 +382,13 @@ skipSpace:
 			p.spaced = p.spaced || r != escNewl
 			r = p.rune()
 		case '\n':
+			if p.crlf && !p.spaced && p.quote == hdocWord &&
+				(p.tok == sglQuote || p.tok == dollSglQuote || p.tok == dblQuote) {
+				p.pos = p.quotedPos()
+				p.crlf = false
+				p.tok, p.val = _LitWord, "\r"
+				return false
+			}
 			p.crSplitHeredoc = false
 			if p.tok == _Newl {
 				// merge consecutive newline tokens
@@ -468,6 +480,7 @@ skipSpace:
 			} else {
 				p.litBs = nil
 			}
+			p.crlf = false
 			return true
 		case '[':
 			// `[` only starts an `[idx]=val` element when it begins a new word;
@@ -605,6 +618,19 @@ func (p *Parser) peekTwo() (byte, byte) {
 	return p.bs[p.bsp], p.bs[p.bsp+1]
 }
 
+// heredocOpRune reads the first rune after << or <<-. The parser has
+// not yet entered hdocWord, but a Zsh NUL belongs to the opening word.
+func (p *Parser) heredocOpRune() rune {
+	if p.lang != LangZsh {
+		return p.rune()
+	}
+	old := p.quote
+	p.quote = hdocWord
+	r := p.rune()
+	p.quote = old
+	return r
+}
+
 func (p *Parser) regToken(r rune) token {
 	switch r {
 	case '=': // followed by '(' for array assignments or Zsh process substitutions
@@ -711,9 +737,9 @@ func (p *Parser) regToken(r rune) token {
 	case '<':
 		switch p.rune() {
 		case '<':
-			switch p.rune() {
+			switch p.heredocOpRune() {
 			case '-':
-				p.rune()
+				p.heredocOpRune()
 				return dashHdoc
 			case '<':
 				p.rune()
@@ -1372,7 +1398,11 @@ func (p *Parser) advanceLitNone(r rune) {
 loop:
 	for p.newLit(r); r != runeEOF; r = p.rune() {
 		switch r {
-		case ' ', '\t', '\n', '\r', '&', '|', ';', ')':
+		case '\r':
+			if !p.scanningHeredocWord() {
+				break loop
+			}
+		case ' ', '\t', '\n', '&', '|', ';', ')':
 			break loop
 		case '(':
 			break loop
@@ -1434,6 +1464,12 @@ loop:
 			}
 		}
 	}
+	if p.crlf && p.scanningHeredocWord() {
+		// A CR immediately after an unquoted fragment belongs to the word.
+		p.litBs[len(p.litBs)-1] = '\r'
+		p.litBs = append(p.litBs, '\n')
+		p.crlf = false
+	}
 	p.tok, p.val = tok, p.endLit()
 }
 
@@ -1464,20 +1500,27 @@ loop:
 func (p *Parser) advanceLitHdoc(r rune) {
 	// A literal can start mid-line after an expansion or an escaped newline.
 	// Only compare complete lines, starting before any tabs stripped by <<-.
-	// A continuation with nothing before it still starts a complete
-	// tab-stripping line in Bash, dash, and mksh.
 	stripTabs := p.quote == hdocBodyTabs
-	matchLine := p.lineStart && (r != escNewl || stripTabs && p.lang != LangZsh)
+	matchLine := p.lineStart
 	joinIndented := stripTabs && p.lang.in(langBashLike|LangMirBSDKorn)
+	start := p.nextPos()
 	for r == escNewl {
 		r = p.rune()
+	}
+	if start.Line() != p.nextPos().Line() && stripTabs && p.lang == LangZsh && r == '\t' {
+		// Zsh keeps tabs after the continuation as data. Retain the
+		// continuation before these tabs so formatting cannot turn this
+		// physical line into a closer.
+		p.pos, p.tok, p.val = start, _Lit, ""
+		return
 	}
 	p.pos = p.nextPos()
 
 	p.tok = _Lit
 	p.newLit(r)
-	var lStart, bodyEnd int
+	var lStart, bodyEnd, checked int
 	atLineStart := true
+	joinPlain := !stripTabs && !p.parsingDoc && p.lang != LangPOSIX
 	var lPos Pos
 	stop := p.hdocStops[len(p.hdocStops)-1]
 	for ; ; r = p.rune() {
@@ -1503,9 +1546,21 @@ func (p *Parser) advanceLitHdoc(r rune) {
 			}
 			lPos = p.nextPos()
 			atLineStart = false
+			checked = 0
 		}
 		switch r {
-		case escNewl, '$':
+		case escNewl:
+			if joinPlain && matchLine {
+				// Compare only the new segment. A delimiter can contain
+				// arbitrarily many continuations, each read just once.
+				prefix := p.litBs[lStart:]
+				if len(prefix) <= len(stop) && bytes.Equal(prefix[checked:], stop[checked:len(prefix)]) {
+					checked = len(prefix)
+					continue
+				}
+			}
+			fallthrough
+		case '$':
 			p.val = p.endLit()
 			return
 		case '\\': // escaped byte follows
@@ -1536,7 +1591,7 @@ func (p *Parser) advanceLitHdoc(r rune) {
 						p.tok = _Newl
 					}
 					if stop != nil {
-						p.hdocClosePos = lPos
+						p.hdocClosePos, p.hdocCloseEnd = lPos, p.nextPos()
 					}
 					p.hdocStops[len(p.hdocStops)-1] = nil
 					return
@@ -1551,12 +1606,13 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	}
 }
 
-func (p *Parser) quotedHdocWord(crlf, unicode bool) (body *Word, allowUnclosed bool) {
+func (p *Parser) quotedHdocWord(legacy []byte, allowEOF bool) (body *Word, allowUnclosed bool) {
 	r := p.r
 	p.newQuotedLit(r)
 	pos := p.quotedPos()
 	stop := p.hdocStops[len(p.hdocStops)-1]
-	allowUnclosed = unicode
+	stopWithoutCR, stopHasCR := bytes.CutSuffix(stop, []byte{'\r'})
+	allowUnclosed = allowEOF
 	for ; r != runeEOF; r = p.rune() {
 		for p.quote == hdocBodyTabs && r == '\t' {
 			r = p.rune()
@@ -1592,11 +1648,8 @@ func (p *Parser) quotedHdocWord(crlf, unicode bool) (body *Word, allowUnclosed b
 		if r != runeEOF && len(line) > 0 {
 			line = line[:len(line)-1] // minus \n
 		}
-		// A CRLF after the opening word allows a CRLF after the closing
-		// word. With an LF opener, a trailing CR is part of the line data.
-		crlfMatch := p.crlf && bytes.Equal(bytes.TrimSuffix(line, []byte{'\r'}), stop)
-		if bytes.Equal(line, stop) || crlf && crlfMatch {
-			p.hdocClosePos = lPos
+		if bytes.Equal(line, stop) {
+			p.hdocClosePos, p.hdocCloseEnd = lPos, p.nextPos()
 			p.hdocStops[len(p.hdocStops)-1] = nil
 			val := p.endLit()[:lStart]
 			if r == escNewl {
@@ -1604,20 +1657,26 @@ func (p *Parser) quotedHdocWord(crlf, unicode bool) (body *Word, allowUnclosed b
 				// only the newline for the next heredoc or token.
 				p.r, p.w = '\n', 1
 				p.col++
+				p.hdocCloseEnd = p.nextPos()
 			}
 			if val == "" {
 				return nil, false
 			}
 			return p.wordOne(p.lit(pos, val)), false
 		}
-		allowUnclosed = allowUnclosed || crlfMatch
+		if !allowUnclosed && p.lang != LangMirBSDKorn {
+			// A line that would close after stripping a CR from either
+			// the opener or the body remains data until the real closer.
+			lineWithoutCR, lineHasCR := bytes.CutSuffix(line, []byte{'\r'})
+			allowUnclosed = lineHasCR && bytes.Equal(lineWithoutCR, stop) ||
+				stopHasCR && bytes.Equal(line, stopWithoutCR) ||
+				legacy != nil && bytes.Equal(line, legacy)
+		}
 		if allowUnclosed && r == '`' {
 			break
 		}
 	}
-	// A delimiter followed by CRLF after an LF opener is body data.
-	// Preserve it even when the document then ends without a closer.
-	if !allowUnclosed || p.lang.in(LangMirBSDKorn) {
+	if !allowUnclosed {
 		p.litBs = nil
 		return nil, false
 	}

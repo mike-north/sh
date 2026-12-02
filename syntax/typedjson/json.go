@@ -22,6 +22,7 @@ import (
 	"math"
 	"reflect"
 
+	"mvdan.cc/sh/v3/internal"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -77,6 +78,9 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 		typ := val.Type()
 		fields := []reflect.StructField{typeField, posField, endField}
 		for field := range typ.Fields() {
+			if !field.IsExported() {
+				continue
+			}
 			typ := anyType
 			if field.Type == posType {
 				typ = exportedPosType
@@ -86,6 +90,15 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 				Type: typ,
 				Tag:  `json:",omitempty"`,
 			})
+		}
+		if redirect, ok := reflect.TypeAssert[*syntax.Redirect](val.Addr()); ok {
+			info := internal.RedirectHeredocInfo(redirect)
+			if *info&internal.HeredocPartial != 0 {
+				fields = append(fields, reflect.StructField{Name: "HdocPartial", Type: reflect.TypeFor[bool]()})
+			}
+			if *info&internal.HeredocZsh != 0 {
+				fields = append(fields, reflect.StructField{Name: "HdocZsh", Type: reflect.TypeFor[bool]()})
+			}
 		}
 		encTyp := reflect.StructOf(fields)
 		enc := reflect.New(encTyp).Elem()
@@ -98,6 +111,10 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 		// Do the rest of the fields.
 		for i := 3; i < encTyp.NumField(); i++ {
 			ftyp := encTyp.Field(i)
+			if ftyp.Name == "HdocPartial" || ftyp.Name == "HdocZsh" {
+				enc.Field(i).SetBool(true)
+				continue
+			}
 			fval := val.FieldByName(ftyp.Name)
 			if ftyp.Type == exportedPosType {
 				encodePos(enc.Field(i), fval.Interface().(syntax.Pos))
@@ -372,6 +389,24 @@ func decodeValue(val reflect.Value, enc any) error {
 			return fmt.Errorf("cannot decode JSON object into %s", typ)
 		}
 		for name, fv := range enc {
+			if name == "HdocPartial" || name == "HdocZsh" {
+				redirect, isRedirect := reflect.TypeAssert[*syntax.Redirect](val.Addr())
+				enabled, isBool := fv.(bool)
+				if !isRedirect || !isBool {
+					return fmt.Errorf("cannot decode %s for %s", name, val.Type())
+				}
+				info := internal.RedirectHeredocInfo(redirect)
+				flag := internal.HeredocPartial
+				if name == "HdocZsh" {
+					flag = internal.HeredocZsh
+				}
+				if enabled {
+					*info |= flag
+				} else {
+					*info &^= flag
+				}
+				continue
+			}
 			switch name {
 			case "Type", "Pos", "End":
 				// Type is already used above. Pos and End came from method calls.

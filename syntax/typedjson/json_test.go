@@ -278,3 +278,63 @@ func TestRoundtrip(t *testing.T) {
 		})
 	}
 }
+
+func TestHeredocSavedTrees(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+	}{
+		{"old-legacy-dollar", "cat <<\"\\$\"\nbody\n\\$\n$\nprintf \"after\\n\"\n"},
+		{"old-legacy-question", "cat <<$'\\?'\nbody\n\\?\n?\nprintf 'after\\n'\n"},
+		{"old-01", "cat <<'\x01'\nbody\n\x01\n"},
+		{"old-7f", "cat <<'\x7f'\nbody\n\x7f\n"},
+		{"base-bash-eof", "cat <<'EOF'\nEOF\r\nlast"},
+		{"base-posix-nul-eof", "cat <<'EOF'\nEOF\r\nlast"},
+		{"base-posix-tab-eof", "cat <<-'E'\nE\r\n\t"},
+		{"base-legacy-dollar", "cat <<\"\\$\"\nbody\n\\$\n$\nprintf \"after\\n\"\n"},
+		{"base-legacy-question", "cat <<$'\\?'\nbody\n\\?\n?\nprintf 'after\\n'\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := os.ReadFile("testdata/heredoc/" + tc.name + ".json")
+			qt.Assert(t, qt.IsNil(err))
+			node, err := typedjson.Decode(bytes.NewReader(encoded))
+			qt.Assert(t, qt.IsNil(err))
+			var printed strings.Builder
+			err = syntax.NewPrinter().Print(&printed, node)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(printed.String(), tc.want))
+		})
+	}
+}
+
+func TestHeredocCloserAndPartialRoundtrip(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, source, want string
+		lang               syntax.LangVariant
+		start, end         syntax.Pos
+	}{
+		{"tab stripping with CRLF", "cat <<-'EOF'\r\n\tEOF\r\n", "cat <<-'EOF'\r\nEOF\r\n", syntax.LangPOSIX, syntax.NewPos(15, 2, 2), syntax.NewPos(19, 2, 6)},
+		{"partial with source gap", "wc -c <<-'E'\nE\r\n\x00\t", "wc -c <<-'E'\nE\r\n\t", syntax.LangBash, syntax.Pos{}, syntax.Pos{}},
+		{"Zsh control quote", "cat <<$'\\c@'\nbody\nc@\n", "cat <<$'\\c@'\nbody\nc@\n", syntax.LangZsh, syntax.NewPos(18, 3, 1), syntax.NewPos(20, 3, 3)},
+		{"Zsh literal NUL delimiter", "cat <<'A\x00B'\nbody\nA\x00B\n", "cat <<'A\x00B'\nbody\nA\x00B\n", syntax.LangZsh, syntax.NewPos(17, 3, 1), syntax.NewPos(20, 3, 4)},
+		{"Zsh NUL delimiter", "cat <<$'\\0'\nbody\n\x00\n", "cat <<$'\\0'\nbody\n\x00\n", syntax.LangZsh, syntax.NewPos(17, 3, 1), syntax.NewPos(18, 3, 2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parsed, err := syntax.NewParser(syntax.Variant(tc.lang)).Parse(strings.NewReader(tc.source), "")
+			qt.Assert(t, qt.IsNil(err))
+			var encoded bytes.Buffer
+			qt.Assert(t, qt.IsNil(typedjson.Encode(&encoded, parsed)))
+			decoded, err := typedjson.Decode(&encoded)
+			qt.Assert(t, qt.IsNil(err))
+			redir := decoded.(*syntax.File).Stmts[0].Redirs[0]
+			qt.Check(t, qt.Equals(redir.ClosePos, tc.start))
+			qt.Check(t, qt.Equals(redir.CloseEnd, tc.end))
+			var printed strings.Builder
+			qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, decoded)))
+			qt.Check(t, qt.Equals(printed.String(), tc.want))
+		})
+	}
+}

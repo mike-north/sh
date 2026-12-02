@@ -7,6 +7,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/internal"
 )
 
 // Node represents a syntax tree node.
@@ -334,11 +336,14 @@ func (a *Assign) End() Pos {
 // Redirect represents an input/output redirection.
 type Redirect struct {
 	OpPos    Pos
-	ClosePos Pos // closing word of a here-document, if present
+	ClosePos Pos // start of the closing word of a here-document, if present
+	CloseEnd Pos // position immediately after the closing word, if present
 	Op       RedirOperator
 	N        *Lit  // fd>, or {varname}> with [LangBash] or [LangZsh]
 	Word     *Word // >word
 	Hdoc     *Word // here-document body
+
+	hdocInfo internal.HeredocInfo
 }
 
 func (r *Redirect) Pos() Pos {
