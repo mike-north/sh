@@ -1549,7 +1549,7 @@ func (p *Parser) wordPart() WordPart {
 			ar.Right = p.pos
 			p.next()
 		} else {
-			ar.Right = p.arithmEnd(dollDblParen, ar.Left, old)
+			ar.Right, ar.RightEnd = p.arithmEnd(dollDblParen, ar.Left, old)
 		}
 		return ar
 	case dollParen:
@@ -2905,7 +2905,7 @@ func (p *Parser) arithmExpCmd(s *Stmt) {
 		ar.Unsigned = true
 	}
 	ar.X = p.followArithm(dblLeftParen, ar.Left)
-	ar.Right = p.arithmEnd(dblLeftParen, ar.Left, old)
+	ar.Right, _ = p.arithmEnd(dblLeftParen, ar.Left, old)
 	s.Cmd = ar
 }
 
@@ -3016,7 +3016,7 @@ func (p *Parser) loop(fpos Pos) Loop {
 			p.follow(p.pos, "expr", semicolon)
 		}
 		cl.Post = p.arithmExpr(false)
-		cl.Rparen = p.arithmEnd(dblLeftParen, cl.Lparen, old)
+		cl.Rparen, _ = p.arithmEnd(dblLeftParen, cl.Lparen, old)
 		p.got(semicolon)
 		p.got(_Newl)
 		return cl

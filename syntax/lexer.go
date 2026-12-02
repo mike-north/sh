@@ -902,7 +902,13 @@ func (p *Parser) dollarToken(quoted bool) token {
 			return dollBrack
 		}
 	case '(':
-		if p.rune() == '(' {
+		r := p.rune()
+		if p.lang == LangPOSIX {
+			// Dash joins the opener and requires arithmetic when the two
+			// parentheses are adjacent in the logical input.
+			r = p.skipEscNewl()
+		}
+		if r == '(' {
 			p.rune()
 			return dollDblParen
 		}

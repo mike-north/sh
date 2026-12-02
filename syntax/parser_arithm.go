@@ -360,16 +360,24 @@ func (p *Parser) matchedArithm(lpos Pos, left, right token) {
 	}
 }
 
-func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) Pos {
+func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) (right, rightEnd Pos) {
+	if p.tok == rightParen && ltok == dollDblParen && p.lang != LangZsh {
+		p.skipEscNewl()
+	}
 	if p.tok != rightParen || p.r != ')' {
 		if p.recoverError() {
-			return recoveredPos
+			return recoveredPos, Pos{}
 		}
 		p.arithmMatchingErr(lpos, ltok, dblRightParen)
+	} else if ltok == dollDblParen {
+		second := p.nextPos()
+		if second != posAddCol(p.pos, 1) {
+			rightEnd = posAddCol(second, 1)
+		}
 	}
+	right = p.pos
 	p.rune()
 	p.postNested(old)
-	pos := p.pos
 	p.next()
-	return pos
+	return right, rightEnd
 }

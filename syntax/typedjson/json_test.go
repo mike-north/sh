@@ -22,6 +22,37 @@ import (
 
 var update = flag.Bool("u", false, "update output files")
 
+func TestRoundtripArithmeticCloser(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, src string
+		rightEnd  syntax.Pos
+	}{
+		{"split", "echo \"$((1)\\\n)tail\"\n", syntax.NewPos(14, 2, 2)},
+		{"compact", "echo \"$((1))tail\"\n", syntax.Pos{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, err := syntax.NewParser().Parse(strings.NewReader(tc.src), "")
+			qt.Assert(t, qt.IsNil(err))
+			var buf bytes.Buffer
+			qt.Assert(t, qt.IsNil(typedjson.Encode(&buf, node)))
+			// Older JSON has no RightEnd. Compact arithmetic should
+			// retain that encoding and decode to the same span.
+			qt.Check(t, qt.Equals(strings.Contains(buf.String(), `"RightEnd"`), tc.rightEnd.IsValid()))
+			decoded, err := typedjson.Decode(&buf)
+			qt.Assert(t, qt.IsNil(err))
+			args := decoded.(*syntax.File).Stmts[0].Cmd.(*syntax.CallExpr).Args
+			parts := args[1].Parts[0].(*syntax.DblQuoted).Parts
+			arithmetic := parts[0].(*syntax.ArithmExp)
+			qt.Check(t, qt.Equals(arithmetic.RightEnd, tc.rightEnd))
+			qt.Check(t, qt.Equals(arithmetic.End(), parts[1].Pos()))
+			var printed strings.Builder
+			qt.Assert(t, qt.IsNil(syntax.NewPrinter().Print(&printed, decoded)))
+			qt.Check(t, qt.Equals(printed.String(), "echo \"$((1))tail\"\n"))
+		})
+	}
+}
+
 func TestRoundtripZsh(t *testing.T) {
 	t.Parallel()
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.14.8] - 2026-12-02
+
+- **syntax**
+  - Add `ArithmExp.RightEnd` for arithmetic expansion closers split by line continuations - mike-north/sh-ast#125
+  - Join continued arithmetic expansion closers in Bash, Bats, POSIX, and mksh, and continued openers in POSIX mode - mike-north/sh-ast#125
+
 ## [3.14.7] - 2026-12-02
 
 - **cmd/shfmt**

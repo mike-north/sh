@@ -17,30 +17,63 @@ func TestArithmeticDisambiguation(t *testing.T) {
 			for _, src := range []string{"echo $(\\\n(1 !\\\n= 2))", "echo $(\\\n(1+2))"} {
 				f, err := p.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
 				qt.Assert(t, qt.IsNil(err))
-				_, command := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*CmdSubst)
-				qt.Check(t, qt.IsTrue(command))
+				_, arithmetic := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*ArithmExp)
+				// Known divergence for Bash, Bats, mksh and Zsh. Their
+				// split openers still use the command grammar (sh-ast#125).
+				qt.Check(t, qt.Equals(arithmetic, lang == LangPOSIX))
 			}
 
 			const continuedCloser = "echo $((1)\\\n\\\n)tail"
-			_, err := p.Parse(iotest.OneByteReader(strings.NewReader(continuedCloser)), "")
-			qt.Check(t, qt.IsNotNil(err))
+			f, err := p.Parse(iotest.OneByteReader(strings.NewReader(continuedCloser)), "")
+			if lang == LangZsh {
+				// Zsh uses the command fallback here (sh-ast#125 item 5).
+				qt.Check(t, qt.IsNotNil(err))
+				return
+			}
+			qt.Assert(t, qt.IsNil(err))
+			parts := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts
+			ar := parts[0].(*ArithmExp)
+			qt.Check(t, qt.Equals(ar.Left, NewPos(5, 1, 6)))
+			qt.Check(t, qt.Equals(ar.Right, NewPos(9, 1, 10)))
+			qt.Check(t, qt.Equals(ar.RightEnd, NewPos(15, 3, 2)))
+			qt.Check(t, qt.Equals(ar.End(), parts[1].Pos()))
+			qt.Check(t, qt.Equals(parts[1].(*Lit).Value, "tail"))
 		})
 	}
+}
+
+func TestPOSIXArithmeticDoesNotFallBack(t *testing.T) {
+	t.Parallel()
+	p := NewParser(Variant(LangPOSIX))
+	for _, opener := range []string{"$((", "$(\\\n(", "$\\\n(\\\n("} {
+		for _, rest := range []string{"printf first))", "printf first); printf second)", "printf first) )"} {
+			src := "echo " + opener + rest
+			_, err := p.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
+			qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", src))
+		}
+	}
+	f, err := p.Parse(strings.NewReader("echo $(\\\n (printf first); printf second)"), "")
+	qt.Assert(t, qt.IsNil(err))
+	_, command := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*CmdSubst)
+	qt.Check(t, qt.IsTrue(command))
 }
 
 func BenchmarkNestedArithmeticDisambiguation(b *testing.B) {
 	const depth = 256
 	for _, tc := range []struct {
 		name, opener, inner, closer string
+		lang                        LangVariant
 	}{
-		{"compact", "$((", "1", "))"},
-		{"split", "$(\\\n(", "1", "))"},
-		{"split-closer", "$((", "1", ")\\\n)"},
-		{"split-command", "$(\\\n(a=", "1", "); printf 1)"},
+		{"compact", "$((", "1", "))", LangBash},
+		{"split-opener-bash", "$(\\\n(", "1", "))", LangBash},
+		{"split-opener-posix", "$(\\\n(", "1", "))", LangPOSIX},
+		{"split-closer", "$((", "1", ")\\\n)", LangBash},
+		{"compact-command", "$((a=", "1", "); printf 1)", LangBash},
+		{"split-command", "$(\\\n(a=", "1", "); printf 1)", LangBash},
 	} {
 		src := "echo " + strings.Repeat(tc.opener, depth) + tc.inner + strings.Repeat(tc.closer, depth)
 		b.Run(tc.name, func(b *testing.B) {
-			p := NewParser()
+			p := NewParser(Variant(tc.lang))
 			b.ReportAllocs()
 			b.SetBytes(int64(len(src)))
 			for b.Loop() {

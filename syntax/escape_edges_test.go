@@ -39,6 +39,9 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"continued command substitution", printf + "$(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
 		{"continued command substitution after dollar", printf + "$\\\n(\\\n(printf first); printf second)\n", "<firstsecond>\n", langResolvedVariants &^ LangPOSIX, ""},
 		{"continued command substitution separated closer", printf + "$(\\\n(printf first) )\n", "<first>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"continued arithmetic opener", printf + "$(\\\n(1+2))\n", "<3>\n", LangPOSIX, ""},
+		{"continued arithmetic inequality", printf + "$(\\\n(1 !\\\n= 2))\n", "<1>\n", LangPOSIX, ""},
+		{"continued arithmetic closer", printf + "\"$((1)\\\n)tail\"\n", "<1tail>\n", langResolvedVariants &^ LangZsh, ""},
 		{"nested arithmetic after dollar continuation", printf + "$\\\n((1+(2*3)))\n", "<7>\n", langResolvedVariants, ""},
 		{"nested continued expansions", printf + "$\\\n(($((1+2))+3))\n", "<6>\n", langResolvedVariants, ""},
 		{"nested continued command substitution", printf + strings.Repeat("$(\\\n(a=", 8) + ":" + strings.Repeat("); printf 1)", 8) + "\n", "<1>\n", langBashLike, ""},
@@ -217,30 +220,19 @@ func TestContinuedPartlyQuotedBracketDelimiter(t *testing.T) {
 	}
 }
 
-func TestSplitArithmeticParseErrors(t *testing.T) {
+func TestZshSplitArithmeticCloserDivergence(t *testing.T) {
 	t.Parallel()
-	for lang := range langResolvedVariants.bits() {
-		t.Run(lang.String(), func(t *testing.T) {
-			parser := NewParser(Variant(lang))
-			for _, src := range []string{
-				"echo $((1)\\\n)",
-				"echo $\\\n((1)\\\n)",
-			} {
-				// Bash accepts a split arithmetic closer. We keep the base
-				// parse error because recording its span would change the AST API.
-				_, err := parser.Parse(newStrictReader(src), "")
-				qt.Assert(t, qt.IsNotNil(err))
-				qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "without matching")))
-			}
-		})
-	}
+	parser := NewParser(Variant(LangZsh))
+	_, err := parser.Parse(newStrictReader("echo $((1)\\\n)"), "")
+	qt.Assert(t, qt.IsNotNil(err))
+	qt.Check(t, qt.IsTrue(strings.Contains(err.Error(), "without matching")))
 }
 
 // Known divergence (sh-ast#125 items 2 and 6): a continuation between the
-// parentheses still selects the command grammar, even for arithmetic.
+// parentheses still selects the command grammar outside POSIX mode.
 func TestParenthesisContinuationMatchesCommand(t *testing.T) {
 	t.Parallel()
-	for lang := range langResolvedVariants.bits() {
+	for lang := range (langResolvedVariants &^ LangPOSIX).bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang), KeepComments(true))
 			for _, tc := range []struct {
@@ -429,7 +421,7 @@ func TestContinuedCommandAtNestingLimit(t *testing.T) {
 		{"configured", 8, 8},
 		{"default", 0, maxNesting + 1},
 	} {
-		for lang := range langResolvedVariants.bits() {
+		for lang := range (langResolvedVariants &^ LangPOSIX).bits() {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
 				p := NewParser(Variant(lang), ParseNestingLimit(tc.limit))
 				src := deepSplitCommand(tc.tildes)
@@ -454,8 +446,6 @@ func TestContinuedArithmeticOpeners(t *testing.T) {
 			}{
 				{"$\\\n((", "$(("},
 				{"$\\\n\\\n((", "$(("},
-				// Keep the base command grammar when the parentheses are
-				// separated. Arithmetic disambiguation is in sh-ast#125.
 				{"$(\\\n(", "$( ("},
 				{"$\\\n(\\\n(", "$( ("},
 			} {
@@ -463,6 +453,9 @@ func TestContinuedArithmeticOpeners(t *testing.T) {
 					// Zsh's continued dollar uses a command group instead.
 					// See TestDollarBeforeZshParens.
 					continue
+				}
+				if lang == LangPOSIX {
+					tc.compact = "$(("
 				}
 				want, err := p.Parse(newStrictReader("echo "+tc.compact+"1+2))"), "")
 				qt.Assert(t, qt.IsNil(err))
