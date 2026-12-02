@@ -516,6 +516,13 @@ type Parser struct {
 	offs, line, col int64
 
 	pos Pos // position of tok
+	// A Zsh function header may read one token past a literal prefix to
+	// distinguish a trailing dollar from a word part in the body.
+	zshFuncLookahead struct {
+		pos Pos
+		tok token
+		r   rune
+	}
 
 	quote          quoteState // current lexer state
 	paramExpKeepCR bool       // words in a double-quoted parameter expansion contain literal CRLF
@@ -652,6 +659,7 @@ func (p *Parser) leaveNode() { p.openNodes-- }
 
 func (p *Parser) reset() {
 	p.tok, p.val = illegalTok, ""
+	p.zshFuncLookahead.tok = illegalTok
 	p.eqlOffs = 0
 	p.bs, p.bsp = nil, 0
 	p.offs, p.line, p.col = 0, 1, 1
@@ -688,6 +696,9 @@ func (p *Parser) reset() {
 
 // nextPos returns the position of the next rune, [Parser.r].
 func (p *Parser) nextPos() Pos {
+	if p.zshFuncLookahead.tok != illegalTok {
+		return p.zshFuncLookahead.pos
+	}
 	// Basic protection against offset overflow;
 	// note that an offset of 0 is valid, so we leave the maximum.
 	offset := min(p.offs+int64(p.bsp)-int64(p.w), offsetMax)
@@ -2670,7 +2681,7 @@ func (p *Parser) doRedirect(s *Stmt) {
 	}
 }
 
-func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
+func (p *Parser) getStmt(readEnd, binCmd, fnBody bool, prefix ...*Lit) *Stmt {
 	defer func(n int) { p.openNodes = n }(p.openNodes)
 	if !binCmd {
 		// A list element is not charged separately from the list's statement;
@@ -2688,7 +2699,7 @@ func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
 			p.posErr(s.Pos(), `cannot negate a command multiple times`)
 		}
 	}
-	if s = p.gotStmtPipe(s, false); s == nil || p.err != nil {
+	if s = p.gotStmtPipe(s, false, prefix...); s == nil || p.err != nil {
 		return nil
 	}
 	// instead of using recursion, iterate manually
@@ -2750,8 +2761,13 @@ func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
 	return s
 }
 
-func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
+func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool, prefix ...*Lit) *Stmt {
 	s.Comments, p.accComs = p.accComs, nil
+	if len(prefix) > 0 {
+		s.Position = prefix[0].Pos()
+		p.callExpr(s, p.wordOne(prefix[0]), false, prefix[1:]...)
+		return p.finishStmtPipe(s, binCmd, 0)
+	}
 	for p.peekRedir() {
 		p.doRedirect(s)
 	}
@@ -2852,7 +2868,7 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 			if p.lang.in(LangPOSIX) && !ValidName(name.Value) {
 				p.posErr(name.Pos(), "invalid func name")
 			}
-			p.funcDecl(s, name.ValuePos, false, true, name)
+			p.funcDecl(s, name.ValuePos, false, true, nil, nil, name)
 		} else {
 			w := p.wordOne(name)
 			if p.lang.in(LangZsh) && !p.spaced {
@@ -2886,13 +2902,17 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 			if p.tok == _LitWord && p.val == "{" {
 				p.checkLang(fpos, LangZsh, "anonymous functions")
 			}
-			p.funcDecl(s, fpos, false, true)
+			p.funcDecl(s, fpos, false, true, nil, nil)
 			break
 		}
 		p.subshell(s)
 	case dblLeftParen:
 		p.arithmExpCmd(s)
 	}
+	return p.finishStmtPipe(s, binCmd, redirsStart)
+}
+
+func (p *Parser) finishStmtPipe(s *Stmt, binCmd bool, redirsStart int) *Stmt {
 	if s.Cmd == nil && len(s.Redirs) == 0 {
 		return nil // no statement found
 	}
@@ -3441,11 +3461,33 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	fpos := p.pos
 	p.next()
 	names := make([]*Lit, 0, 1)
-	for p.tok == _LitWord && p.val != "{" {
-		names = append(names, p.lit(p.pos, p.val))
+	firstDollar := -1
+	for {
+		var name *Lit
+		if p.tok == _LitWord && p.val != "{" && (firstDollar < 0 || p.val != "}") {
+			name = p.lit(p.pos, p.val)
+		} else if p.lang == LangZsh {
+			name = p.zshFuncDollarName()
+			if firstDollar < 0 && name != nil {
+				firstDollar = len(names)
+			}
+		}
+		if name == nil {
+			break
+		}
+		names = append(names, name)
 		p.next()
 	}
-	hasParens := p.got(leftParen)
+	// A nonempty parenthesized word after a raw dollar remains a word.
+	hasParens := (firstDollar < 0 || p.r == ')') && p.got(leftParen)
+	var bodyPrefix []*Lit
+	if firstDollar >= 0 && p.zshFuncHasMoreWordParts(hasParens) {
+		// Another word part in the header is outside the trailing-dollar
+		// form. Keep the previous parsing of those words as the body.
+		bodyPrefix = names[firstDollar:]
+		names = names[:firstDollar]
+		firstDollar = -1
+	}
 	switch len(names) {
 	case 0:
 		if hasParens || (p.tok == _LitWord && p.val == "{") {
@@ -3459,10 +3501,72 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	default:
 		p.checkLang(fpos, LangZsh, "multi-name functions")
 	}
+	var rawDollarHeaderEnd *Pos
+	if firstDollar >= 0 {
+		end := names[len(names)-1].End()
+		if hasParens && p.tok == rightParen {
+			end = posAddCol(p.pos, 1)
+		}
+		rawDollarHeaderEnd = &end
+	}
 	if hasParens {
 		p.follow(fpos, "function foo(", rightParen)
 	}
-	p.funcDecl(s, fpos, true, hasParens, names...)
+	p.funcDecl(s, fpos, true, hasParens, rawDollarHeaderEnd, bodyPrefix, names...)
+}
+
+func (p *Parser) zshFuncHasMoreWordParts(hasParens bool) bool {
+	return !hasParens && !p.stopToken() && !p.peekRedir() && !(p.tok == _LitWord && (p.val == "{" || p.val == "}"))
+}
+
+func (p *Parser) zshFuncDollarName() *Lit {
+	pos, value := p.pos, ""
+	if p.tok == _Lit && p.r == '$' {
+		spaced := p.spaced
+		value = p.val
+		p.next()
+		if p.err != nil {
+			return nil
+		}
+		if !p.zshFuncTrailingDollar() {
+			p.zshFuncLookahead.pos = p.pos
+			p.zshFuncLookahead.tok = p.tok
+			p.zshFuncLookahead.r = p.r
+			p.tok, p.pos, p.spaced, p.r = _Lit, pos, spaced, '$'
+			return nil
+		}
+	} else if !p.zshFuncTrailingDollar() {
+		return nil
+	}
+	name := p.lit(pos, value+"$")
+	name.ValueEnd = posAddCol(p.pos, 1)
+	return name
+}
+
+func (p *Parser) zshFuncTrailingDollar() bool {
+	if p.tok != dollar {
+		return false
+	}
+	switch p.r {
+	case ' ', '\t', '\n', '\r', ';', '|', '&', ')', runeEOF:
+		return true
+	case '(':
+		// After multiple continuations the lexer can leave () outside
+		// the dollar token, where it acts as the declaration's parentheses.
+		return p.peek() == ')'
+	case '<':
+		return p.peek() != '(' && !p.zshNumRange()
+	case '>':
+		return p.peek() != '('
+	case '`':
+		return p.backquoteEnd()
+	case '}':
+		switch p.peek() {
+		case ' ', '\t', '\n', '\r', ';', '&', '|', ')', utf8.RuneSelf:
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Parser) testDecl(s *Stmt) {
@@ -3487,13 +3591,16 @@ func (p *Parser) unexpectedInCallExpr(ce *CallExpr) {
 	p.curErr("a command can only contain words and redirects; encountered %#q", p.tok)
 }
 
-func (p *Parser) callExpr(s *Stmt, w *Word, assign bool) {
+func (p *Parser) callExpr(s *Stmt, w *Word, assign bool, prefix ...*Lit) {
 	ce := p.call(w)
 	if w == nil {
 		ce.Args = ce.Args[:0]
 	}
 	if assign {
 		ce.Assigns = append(ce.Assigns, p.getAssign(true))
+	}
+	for _, name := range prefix {
+		ce.Args = append(ce.Args, p.wordOne(name))
 	}
 loop:
 	for {
@@ -3552,7 +3659,7 @@ loop:
 				if len(names) == len(ce.Args) {
 					p.next()
 					p.follow(names[0].Pos(), "foo(", rightParen)
-					p.funcDecl(s, names[0].Pos(), false, true, names...)
+					p.funcDecl(s, names[0].Pos(), false, true, nil, nil, names...)
 					return
 				}
 			}
@@ -3582,23 +3689,65 @@ loop:
 	s.Cmd = ce
 }
 
-func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, names ...*Lit) {
+func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHeaderEnd *Pos, bodyPrefix []*Lit, names ...*Lit) {
 	fd := &FuncDecl{
 		Position: pos,
 		RsrvWord: long,
 		Parens:   withParens,
+	}
+	moreNameParts := long && p.lang == LangZsh && p.zshFuncHasMoreWordParts(withParens)
+	if rawDollarHeaderEnd != nil {
+		for p.tok == _Newl || p.tok == semicolon {
+			p.next()
+		}
+	} else {
+		p.got(_Newl)
+	}
+	if rawDollarHeaderEnd != nil && p.zshFuncEmptyBody() {
+		// Charge the empty body like a regular statement and keep the
+		// enclosing token available to its own parser.
+		p.enterNode()
+		p.leaveNode()
+		if p.err == nil {
+			fd.Body = &Stmt{Position: *rawDollarHeaderEnd, Comments: p.accComs}
+			p.accComs = nil
+		}
+	} else {
+		// TODO: reject any body which isn't a compound command, like a quoted word
+		fd.Body = p.getStmt(false, false, true, bodyPrefix...)
+	}
+	if fd.Body == nil {
+		p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
+	} else if moreNameParts {
+		if nested, ok := fd.Body.Cmd.(*FuncDecl); ok && !nested.RsrvWord && len(fd.Body.Redirs) == 0 {
+			// The fallback recognized a bare declaration on the same
+			// logical line. Its literal names belong to this header.
+			if nested.Name != nil {
+				names = append(names, nested.Name)
+			} else {
+				names = append(names, nested.Names...)
+			}
+			fd.Parens, fd.Body = nested.Parens, nested.Body
+		}
 	}
 	if len(names) == 1 {
 		fd.Name = names[0]
 	} else {
 		fd.Names = names
 	}
-	p.got(_Newl)
-	// TODO: reject any body which isn't a compound command, like a quoted word
-	if fd.Body = p.getStmt(false, false, true); fd.Body == nil {
-		p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
-	}
 	s.Cmd = fd
+}
+
+func (p *Parser) zshFuncEmptyBody() bool {
+	switch p.tok {
+	case _EOF, andAnd, orOr, or, orAnd, rightParen, dblSemicolon, semiAnd, dblSemiAnd, semiOr:
+		return true
+	case _LitWord:
+		return p.val == "}"
+	case bckQuote:
+		return p.backquoteEnd()
+	}
+	return false
 }
 
 // ParseDepthError is a binding resource refusal, not a shell grammar diagnostic.

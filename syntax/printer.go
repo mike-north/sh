@@ -1722,11 +1722,16 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			escapes = p.cols.Writer // escape markers take no space in a name
 		}
 		var lastName *Lit
+		dollarName := false
 		for _, name := range names {
 			p.spacePad(Pos{})
 			p.writeLitWithEscapes(name.Value, escapes)
 			p.wantSpace = spaceRequired
 			lastName = name
+			if prefix, ok := strings.CutSuffix(name.Value, "$"); ok {
+				backslashes := len(prefix) - len(strings.TrimRight(prefix, `\`))
+				dollarName = dollarName || backslashes%2 == 0
+			}
 		}
 		if !cmd.RsrvWord || cmd.Parens {
 			if lastName != nil && (strings.HasSuffix(lastName.Value, "$") || lastName.Value == "=") {
@@ -1737,6 +1742,11 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			p.w.WriteString("()")
 			p.wantSpace = spaceNotRequired
 		}
+		bodyComments := cmd.Body.Comments
+		if dollarName && cmd.RsrvWord && cmd.Body.Cmd == nil && len(cmd.Body.Redirs) == 0 {
+			p.comments(bodyComments...)
+			break
+		}
 		// A literal dollar can make the parser represent the rest of a
 		// Zsh keyword declaration as a nested FuncDecl. If it starts on
 		// the header line, keep it there so it still declares those names.
@@ -1744,16 +1754,29 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if lastName != nil {
 			headerLine = lastName.End().Line()
 		}
-		_, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
-		bodyContinuesHeader := cmd.RsrvWord && !cmd.Parens && nestedFunc && cmd.Body.Pos().Line() == headerLine
-		if p.funcNextLine && !bodyContinuesHeader {
+		bodyOnLaterLine := cmd.Body.Pos().Line() > headerLine
+		nested, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
+		keywordWithoutParens := cmd.RsrvWord && !cmd.Parens
+		bodyContinuesHeader := keywordWithoutParens && nestedFunc && cmd.Body.Pos().Line() == headerLine
+		// Keep words and () from a short Zsh body out of the header.
+		block, blockBody := cmd.Body.Cmd.(*Block)
+		headerHasComments := cmd.RsrvWord && dollarName && !p.minify && len(bodyComments) > 0
+		bodyNeedsNewline := headerHasComments || keywordWithoutParens && (bodyOnLaterLine &&
+			(nestedFunc && !nested.RsrvWord || zshFuncBodyStartsWithDollarName(cmd.Body.Cmd)) ||
+			dollarName && (!blockBody || p.minify && len(block.Stmts) == 0))
+		if bodyNeedsNewline {
+			p.advanceLine(headerLine)
+			p.comments(bodyComments...)
+			bodyComments = nil
+		}
+		if bodyNeedsNewline || p.funcNextLine && !bodyContinuesHeader {
 			p.newline(Pos{}, false)
 			p.indent()
 		} else if !cmd.Parens || !p.minify {
 			p.space()
 		}
 		p.advanceLine(cmd.Body.Pos().Line())
-		p.comments(cmd.Body.Comments...)
+		p.comments(bodyComments...)
 		p.stmt(cmd.Body)
 	case *CaseClause:
 		p.w.WriteString("case ")
@@ -1857,6 +1880,34 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		panic(fmt.Sprintf("syntax.Printer: unexpected node type %T", cmd))
 	}
 	return startRedirs
+}
+
+// zshFuncBodyStartsWithDollarName recognizes a call whose leading word
+// would be read as another declaration name if joined to the header.
+func zshFuncBodyStartsWithDollarName(cmd Command) bool {
+	for binary, ok := cmd.(*BinaryCmd); ok; binary, ok = cmd.(*BinaryCmd) {
+		cmd = binary.X.Cmd
+	}
+	call, ok := cmd.(*CallExpr)
+	if !ok || len(call.Args) == 0 || call.Args[0].Lit() == "" {
+		return false
+	}
+	parts := call.Args[0].Parts
+	// A raw dollar obtained by ordinary word parsing is its own Lit.
+	if parts[len(parts)-1].(*Lit).Value != "$" {
+		return false
+	}
+	if len(parts) > 1 {
+		return true
+	}
+	// A standalone dollar can also be the first word of the header
+	// fallback. In that case an unsupported name follows it.
+	for _, arg := range call.Args[1:] {
+		if len(arg.Parts) != 1 || arg.Lit() == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // binaryCmdRest prints the operator and Y of a BinaryCmd whose X has been printed.

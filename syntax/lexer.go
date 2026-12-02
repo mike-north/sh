@@ -341,6 +341,13 @@ func (p *Parser) noteSplitHeredocComment(text string) {
 // next advances past comments without consuming one native stack frame per
 // comment. Each nextToken step retains the original token and reader behavior.
 func (p *Parser) next() {
+	if lookahead := p.zshFuncLookahead; lookahead.tok != illegalTok {
+		p.zshFuncLookahead.tok = illegalTok
+		if p.err == nil {
+			p.pos, p.tok, p.r, p.spaced = lookahead.pos, lookahead.tok, lookahead.r, false
+			return
+		}
+	}
 	comments := false
 	for p.nextToken() {
 		comments = true
