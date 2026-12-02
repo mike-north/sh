@@ -987,6 +987,8 @@ func TestPrintZshFuncDeclKeywordComments(t *testing.T) {
 		"function f p/$ # header\n{ :; }\n",
 		"function f p/$ # header\n{}\n",
 		"function f p/$ # header\n() { :; }\n",
+		"function f p/$ () # header\n{}\n",
+		"function f p/$ () # header\ng() { :; }\n",
 		"function f # header\np/$ () { :; }\n",
 		"function f # header\np/$ (:)\n",
 	} {
