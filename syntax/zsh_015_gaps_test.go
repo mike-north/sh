@@ -146,6 +146,45 @@ func TestZshContinuedNestedLength(t *testing.T) {
 	qt.Check(t, qt.ErrorMatches(err, "2:1: not a valid parameter expansion operator: .*"))
 }
 
+func TestZshContinuedArithmeticDelimiters(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	const group = "printf '<%s>\\n' $" + continued + continued + "(printf %s \""
+	for _, tc := range []struct {
+		name, prefix, expansion, suffix, stdout string
+		inGroup, parseError                     bool
+	}{
+		{"group opener", group, "$(" + continued + continued + "(1+2))", "\")\n", "<3>\n", true, false},
+		{"group closer", group, "$" + continued + "((1+2)" + continued + ")", "\")\n", "<3>\n", true, false},
+		{"length opener", "printf '<%s>\\n' ${#", "$" + continued + "(" + continued + "(1+2))", "}\n", "<1>\n", false, false},
+		{"length expression", "printf '<%s>\\n' ${#", "$" + continued + "(((1+2)))", "}\n", "<1>\n", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := tc.prefix + tc.expansion + tc.suffix
+			stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+			qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+			qt.Check(t, qt.Equals(stderr, ""))
+			qt.Check(t, qt.Equals(string(stdout), tc.stdout))
+			if tc.parseError {
+				parser := syntax.NewParser(syntax.Variant(lang))
+				_, err := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
+				qt.Check(t, qt.ErrorMatches(err, "2:9: not a valid parameter expansion operator: .*"))
+				return
+			}
+			file := parseContinuation(t, lang, src)
+			part := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[2].Parts[0]
+			if tc.inGroup {
+				call := part.(*syntax.CmdSubst).Stmts[0].Cmd.(*syntax.CallExpr)
+				part = call.Args[2].Parts[0].(*syntax.DblQuoted).Parts[0]
+			} else {
+				part = part.(*syntax.ParamExp).NestedParam
+			}
+			qt.Check(t, qt.Equals(typeName(part), "*syntax.CmdSubst"))
+		})
+	}
+}
+
 func TestZshContinuedFunctionNames(t *testing.T) {
 	t.Parallel()
 	const lang = syntax.LangZsh
