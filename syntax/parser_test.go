@@ -1464,6 +1464,7 @@ var errorCases = []errorCase{
 		"echo ${%",
 		langErr("1:6: `${%foo}` is a mksh feature; tried parsing as LANG"),
 		langErr("1:9: invalid parameter name", LangMirBSDKorn),
+		langErr("1:6: reached EOF without matching `${` with `}`", LangZsh),
 	),
 	errCase(
 		"echo ${+",

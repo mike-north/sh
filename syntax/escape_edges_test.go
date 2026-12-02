@@ -176,8 +176,8 @@ func runEscapeEdgeShell(t *testing.T, lang LangVariant, dir, src string) ([]byte
 	return got, stderr.String(), err
 }
 
-// Keep these cases separate from the shell round trips. The compact
-// parser intentionally keeps its original arithmetic-only behavior.
+// Known divergence (sh-ast#125 item 5): compact $(( is always arithmetic
+// here, even when Bash, mksh, or Zsh fall back to command substitution.
 func TestCompactArithmeticCompatibility(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
@@ -187,6 +187,9 @@ func TestCompactArithmeticCompatibility(t *testing.T) {
 				"printf '<%s>\\n' \"$((\\\nprintf first); printf second)\"",
 				"printf '<%s>\\n' $((printf one # ' ))\n); printf two)",
 				"printf '<%s>\\n' \"$((printf first # ))\n); printf second)\"",
+				"printf '<%s>\\n' $((printf '('); printf second)",
+				"printf '<%s>\\n' $((cat <<'EOF'\n))\nEOF\n); printf second)",
+				"printf '<%s>\\n' $((printf '%s' `printf ')'`); printf second)",
 			} {
 				_, err := parser.Parse(newStrictReader(src), "")
 				qt.Check(t, qt.IsNotNil(err))
@@ -233,8 +236,8 @@ func TestSplitArithmeticParseErrors(t *testing.T) {
 	}
 }
 
-// A continuation between the parentheses retains the base's command
-// grammar. Parsing that spelling as arithmetic is tracked in sh-ast#125.
+// Known divergence (sh-ast#125 items 2 and 6): a continuation between the
+// parentheses still selects the command grammar, even for arithmetic.
 func TestParenthesisContinuationMatchesCommand(t *testing.T) {
 	t.Parallel()
 	for lang := range langResolvedVariants.bits() {
@@ -244,6 +247,7 @@ func TestParenthesisContinuationMatchesCommand(t *testing.T) {
 				prefix, rest string
 			}{
 				{"echo ", "1+2))"},
+				{"echo ", "1 !\\\n= 2))"},
 				{"echo ", "1+(2*3)))"},
 				{"echo ", "$(\\\n(1+2))+3))"},
 				{"echo ", "1)\\\n)"},
@@ -256,6 +260,8 @@ func TestParenthesisContinuationMatchesCommand(t *testing.T) {
 				{"echo \"", "printf first # ))\n); printf second)\""},
 				{"echo ", "printf \"a))\"; printf one); printf second)"},
 				{"echo ", "printf 'a))'; printf one); printf second)"},
+				{"echo ", "cat <<'EOF'\n))\nEOF\n); printf second)"},
+				{"echo ", "printf '%s' `printf ')'`); printf second)"},
 			} {
 				// The single continuation already uses the base's command
 				// grammar. A continuation directly after '$' must leave that
@@ -453,6 +459,11 @@ func TestContinuedArithmeticOpeners(t *testing.T) {
 				{"$(\\\n(", "$( ("},
 				{"$\\\n(\\\n(", "$( ("},
 			} {
+				if lang == LangZsh && tc.opener == "$\\\n\\\n((" {
+					// Zsh's continued dollar uses a command group instead.
+					// See TestDollarBeforeZshParens.
+					continue
+				}
 				want, err := p.Parse(newStrictReader("echo "+tc.compact+"1+2))"), "")
 				qt.Assert(t, qt.IsNil(err))
 				src := "echo " + tc.opener + "1+2))"

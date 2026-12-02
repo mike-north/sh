@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.14.7] - 2026-12-02
+
+- **syntax**
+  - Parse Zsh command groups and function declarations after a dollar followed by multiple line continuations - mike-north/sh-ast#133
+  - Preserve comment line endings and literal spans in quoted heredoc delimiters, join continued `!=` in arithmetic, and correct Zsh braced parameter prefixes and hash removal - mike-north/sh-ast#125
+
 ## [3.14.6] - 2026-11-30
 
 - **syntax**

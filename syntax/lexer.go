@@ -421,6 +421,15 @@ skipSpace:
 				return false
 			}
 			p.tok = p.regToken(r)
+			if p.zshGroup {
+				switch p.tok {
+				case cmdIn, cmdOut: // parse the process substitution normally
+				default:
+					if r == ';' || r == '&' || r == '<' || r == '>' || p.tok == orAnd {
+						p.posErr(p.pos, "%#q terminates a Zsh parenthesized word", p.tok)
+					}
+				}
+			}
 		case '#':
 			// If we're parsing $foo#bar, ${foo}#bar, 'foo'#bar, or "foo"#bar,
 			// #bar is a continuation of the same word, not a comment.
@@ -507,6 +516,9 @@ skipSpace:
 		p.advanceLitOther(r)
 	case p.quote&allArithmExpr != 0 && arithmOps(r):
 		p.tok = p.arithmToken(r)
+		if p.zshGroup && !p.zshParam && (r == '&' || r == '<' || r == '>') {
+			p.posErr(p.pos, "%#q terminates a Zsh parenthesized word", p.tok)
+		}
 	case p.quote&allParamExp != 0 && paramOps(r):
 		p.tok = p.paramToken(r)
 	case p.quote == testExprRegexp:
@@ -807,6 +819,8 @@ func (p *Parser) dollarToken(quoted bool) token {
 	r := p.rune()
 	continuedDollar := r == escNewl
 	if continuedDollar && !p.zshParam {
+		r = p.rune()
+		multiple := r == escNewl
 		r = p.skipEscNewl()
 		if p.zshDoubleQuoted() {
 			// Zsh recognizes these openers inside double quotes only
@@ -825,6 +839,18 @@ func (p *Parser) dollarToken(quoted bool) token {
 				return p.tok
 			}
 		}
+		if multiple && r == '(' && !quoted && p.lang == LangZsh && !p.forbidNested {
+			// Zsh consumes only the first continuation while looking for
+			// an expansion opener. The remaining continuation leaves the
+			// parentheses to word lexing. Empty () can define functions;
+			// a nonempty group after the dollar is expanded as a command.
+			if p.peek() == ')' {
+				return dollar
+			}
+			p.zshGroupStart = p.pos
+			p.rune()
+			return dollParen
+		}
 	}
 	switch r {
 	case '\'':
@@ -839,11 +865,7 @@ func (p *Parser) dollarToken(quoted bool) token {
 		}
 	case '{':
 		p.rune()
-		// Keep the base's Zsh reading when a continuation follows `${`.
-		// Zsh disambiguation at this boundary is tracked in sh-ast#125.
-		if !p.lang.in(LangZsh) || continuedDollar && !p.zshParam {
-			p.skipEscNewl()
-		}
+		p.skipEscNewl()
 		return dollBrace
 	case '[':
 		// Bracket arithmetic in a heredoc body is independent of the
@@ -971,7 +993,8 @@ func (p *Parser) paramTokenJoining(r rune, joinContinuations bool) token {
 func (p *Parser) arithmToken(r rune) token {
 	switch r {
 	case '!':
-		if p.rune() == '=' {
+		p.rune()
+		if p.skipEscNewl() == '=' {
 			p.rune()
 			return nequal
 		}

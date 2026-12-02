@@ -22,15 +22,13 @@ import (
 func TestZshParameterContinuation(t *testing.T) {
 	t.Parallel()
 	// Digests cover the complete typed AST, including byte positions.
-	// The first format pass uses the bytes recorded from a119ecd1.
+	// These fixtures began with the outcomes from a119ecd1 and record the
+	// corrected behavior for leading continuations and hash prefixes.
 	data, err := os.ReadFile("testdata/zsh-continued-param-a119ecd1.json")
 	qt.Assert(t, qt.IsNil(err))
 	type shellResult struct {
 		Out, Stderr string
 		Exit        int
-	}
-	type streamResult struct {
-		Error, SHA256, Printed string
 	}
 	var fixtures []struct {
 		Name, Source, SHA256, Printed, Error string
@@ -39,7 +37,6 @@ func TestZshParameterContinuation(t *testing.T) {
 		BracketArithmetic                    bool
 		Shell                                shellResult
 		ShellByPass                          map[int]shellResult
-		StreamByPass                         map[int]streamResult
 	}
 	qt.Assert(t, qt.IsNil(json.Unmarshal(data, &fixtures)))
 	positions := cmpopts.EquateComparable(syntax.Pos{})
@@ -54,28 +51,9 @@ func TestZshParameterContinuation(t *testing.T) {
 				msg := qt.Commentf("format %d: %q", pass, src)
 				file, err := parser.Parse(strings.NewReader(src), "<standard input>")
 				stream, streamErr := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "<standard input>")
-				if alternate, ok := fixture.StreamByPass[pass]; ok {
-					// The base's option lookahead can see fewer bytes
-					// with a one-byte reader. Pin both reader outcomes.
-					if alternate.Error != "" {
-						qt.Assert(t, qt.IsNotNil(streamErr), msg)
-						qt.Check(t, qt.Equals(streamErr.Error(), "<standard input>:"+alternate.Error), msg)
-					} else {
-						qt.Assert(t, qt.IsNil(streamErr), msg)
-						stream.Name = ""
-						var tree bytes.Buffer
-						qt.Assert(t, qt.IsNil(typedjson.Encode(&tree, stream)), msg)
-						digest := sha256.Sum256(tree.Bytes())
-						qt.Check(t, qt.Equals(fmt.Sprintf("%x", digest), alternate.SHA256), msg)
-						var streamed strings.Builder
-						qt.Assert(t, qt.IsNil(printer.Print(&streamed, stream)), msg)
-						qt.Check(t, qt.Equals(streamed.String(), alternate.Printed), msg)
-					}
-				} else {
-					qt.Check(t, qt.CmpEquals(streamErr, err, positions), msg)
-					if err == nil && streamErr == nil {
-						qt.Check(t, qt.CmpEquals(stream, file, positions), msg)
-					}
+				qt.Check(t, qt.CmpEquals(streamErr, err, positions), msg)
+				if err == nil && streamErr == nil {
+					qt.Check(t, qt.CmpEquals(stream, file, positions), msg)
 				}
 				baseRejects := pass == 1 && fixture.Error != ""
 				if baseRejects {
