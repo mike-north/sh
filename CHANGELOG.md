@@ -6,6 +6,8 @@
   - Preserve heredoc closers and partial body bytes when decoding saved JSON - mike-north/sh-ast#128
 - **syntax**
   - Add `Redirect.CloseEnd` with the exclusive source position of a heredoc's closing word, including literal carriage returns - mike-north/sh-ast#131
+  - Parse Zsh command groups and function declarations after a dollar followed by multiple line continuations - mike-north/sh-ast#133
+  - Preserve comment line endings and literal spans in quoted heredoc delimiters, join continued `!=` in arithmetic, and correct Zsh braced parameter prefixes and hash removal - mike-north/sh-ast#125
   - Preserve partial heredocs, Bash EOF diagnostics, and logical continuations when formatting - mike-north/sh-ast#128
 - **interp**
   - Preserve the final newline of tab-stripping heredocs cut short at EOF or in backquotes - mike-north/sh-ast#128

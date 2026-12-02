@@ -909,11 +909,12 @@ func (p *Printer) flushComments() {
 }
 
 func trimCommentText(s string) string {
-	// Removing the CR would leave a backslash immediately before LF.
-	if strings.HasSuffix(s, "\\\r") {
+	trimmed := strings.TrimRightFunc(s, unicode.IsSpace)
+	// Keep whitespace that prevents the comment from ending in a continuation.
+	if strings.HasSuffix(trimmed, "\\") && s[len(trimmed):] != "\n" {
 		return s
 	}
-	return strings.TrimRightFunc(s, unicode.IsSpace)
+	return trimmed
 }
 
 func (p *Printer) comments(comments ...Comment) {
@@ -1185,10 +1186,12 @@ func (p *Printer) paramExp(pe *ParamExp) {
 
 func (p *Printer) paramWord(w *Word) {
 	if w != nil {
-		// Indentation before the first part would become operand text.
-		if !p.zshParam {
-			p.advanceLine(w.Pos().Line())
+		// Keep Zsh's continued operator spelling. Indentation would
+		// introduce new bytes into the parameter operand.
+		if p.zshParam && !p.singleLine && w.Pos().Line() > p.line {
+			p.w.WriteString("\\\n")
 		}
+		p.advanceLine(w.Pos().Line())
 		p.word(w)
 	}
 }
@@ -1697,14 +1700,20 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if cmd.RsrvWord {
 			p.spacedString("function", Pos{})
 		}
+		var lastName *Lit
 		if cmd.Name != nil {
 			p.spacedString(cmd.Name.Value, Pos{})
+			lastName = cmd.Name
 		} else {
 			for _, name := range cmd.Names {
 				p.spacedString(name.Value, Pos{})
+				lastName = name
 			}
 		}
 		if !cmd.RsrvWord || cmd.Parens {
+			if p.lang == LangZsh && lastName != nil && strings.HasSuffix(lastName.Value, "$") {
+				p.space() // a name ending in $ would join () into a substitution
+			}
 			p.w.WriteString("()")
 			p.wantSpace = spaceNotRequired
 		}

@@ -531,6 +531,10 @@ type Parser struct {
 
 	forbidNested bool
 	zshParam     bool
+	// A continued Zsh dollar can leave the opening parentheses to the word
+	// lexer. Its command uses that outer word's lexical restrictions.
+	zshGroupStart Pos
+	zshGroup      bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -649,6 +653,7 @@ func (p *Parser) reset() {
 	p.quote, p.forbidNested = noState, false
 	p.paramExpKeepCR = false
 	p.zshParam = false
+	p.zshGroupStart, p.zshGroup = Pos{}, false
 	p.zshSubQuoted = false
 	p.zshSubscript = false
 	p.openNodes = 0
@@ -689,6 +694,11 @@ func (p *Parser) lit(pos Pos, val string) *Lit {
 	p.litBatch = p.litBatch[1:]
 	l.ValuePos = pos
 	l.ValueEnd = p.nextPos()
+	if p.forbidNested && p.quote == dblQuotes && p.r == escNewl {
+		// escNewl's column marks the backslash, but its offset is on the LF.
+		end := l.ValueEnd
+		l.ValueEnd = NewPos(end.Offset()-1, end.Line(), end.Col())
+	}
 	l.Value = val
 	p.keepCRs(val)
 	return l
@@ -802,16 +812,23 @@ const (
 type saveState struct {
 	quote       quoteState
 	buriedHdocs int
+	zshGroup    bool
 }
 
 func (p *Parser) preNested(quote quoteState) (s saveState) {
 	s.quote, s.buriedHdocs = p.quote, p.buriedHdocs
+	s.zshGroup = p.zshGroup
+	switch quote {
+	case subCmd, subCmdBckquo, subCmdBraces, arithmExpr:
+		p.zshGroup = false
+	}
 	p.buriedHdocs, p.quote = len(p.heredocs), quote
 	return s
 }
 
 func (p *Parser) postNested(s saveState) {
 	p.quote, p.buriedHdocs = s.quote, s.buriedHdocs
+	p.zshGroup = s.zshGroup
 }
 
 func init() {
@@ -1543,6 +1560,7 @@ func (p *Parser) wordPart() WordPart {
 		if pe == nil { // was not actually a parameter expansion, like: "foo$"
 			l := p.lit(p.pos, "$")
 			separate := p.zshDoubleQuoted() || p.zshSubscript && p.quote == dblQuotes
+			separate = separate || p.lang == LangZsh && p.r == '(' && p.peek() == ')'
 			if separate && (p.r == '(' || p.r == '[') && p.nextPos().Line() > p.pos.Line() {
 				// Keep the continuation between the literal parts so the
 				// printer can reproduce it without adding it to the value.
@@ -1701,6 +1719,10 @@ func (p *Parser) wordPart() WordPart {
 func (p *Parser) cmdSubst() *CmdSubst {
 	cs := &CmdSubst{Left: p.pos}
 	old := p.preNested(subCmd)
+	p.zshGroup = p.zshGroupStart.IsValid() && p.zshGroupStart == cs.Left
+	if p.zshGroup {
+		p.zshGroupStart = Pos{}
+	}
 	p.next()
 	cs.Stmts, cs.Last = p.stmtList()
 	p.postNested(old)
@@ -1779,29 +1801,47 @@ func (p *Parser) paramExp() *ParamExp {
 		}
 		pe.Flags = p.lit(p.pos, p.val)
 		p.rune()
+		p.skipEscNewl()
 	}
 	if zsh {
 		p.zshParamOptions(pe)
 	}
 	var lengthPos Pos
 	if zshBraced {
-		// Keep the original Zsh parameter grammar across raw continuations.
-		// Continuation-aware Zsh disambiguation is tracked in sh-ast#125.
 		switch p.r {
 		case '#':
-			pe.Length = p.zshParamNameStart()
-		case '%':
-			if p.zshParamNameStart() {
-				p.checkLang(pe.Pos(), LangMirBSDKorn, "`${%%foo}`")
-				pe.Width = true
+			lengthPos = p.nextPos()
+			p.rune()
+			if p.skipEscNewl() == '#' {
+				hashPos := p.nextPos()
+				p.rune()
+				if p.skipEscNewl() == '}' {
+					pe.Length = true
+					pe.Param = p.singleRuneLit(hashPos, "#")
+					break
+				}
+				// In ${##pattern}, the first # is the parameter and the
+				// second begins a prefix-removal operator.
+				pe.Param = p.singleRuneLit(lengthPos, "#")
+				op := hash
+				if p.r == '#' {
+					op = dblHash
+					p.rune()
+				}
+				return p.paramExpWithOp(pe, restore, hashPos, op)
 			}
-		case '!':
-			if p.zshParamNameStart() {
-				p.checkLang(pe.Pos(), langBashLike|LangMirBSDKorn, "`${!foo}`")
-				pe.Excl = true
+			pe.Length = paramNameRune(p.r) || strings.ContainsRune("*@?$-\"", p.r) ||
+				p.r == ':' && p.peek() == '-'
+			if !pe.Length {
+				pe.Param = p.singleRuneLit(lengthPos, "#")
 			}
 		case '+':
-			pe.IsSet = p.zshParamNameStart()
+			pos := p.nextPos()
+			p.rune()
+			if r := p.skipEscNewl(); r != runeEOF && !paramNameRune(r) {
+				p.posErr(pos, "invalid parameter name after `+`")
+			}
+			pe.IsSet = true
 		}
 	} else if !pe.Short || zsh {
 		// Prefixes, like ${#name} to get the length of a variable.
@@ -1912,7 +1952,7 @@ func (p *Parser) paramExp() *ParamExp {
 	}
 	// Index expressions like ${foo[1]}. Note that expansion suffixes can be combined,
 	// like ${foo[@]//replace/with}.
-	if !zshBraced {
+	if !zshBraced || pe.Length || pe.IsSet {
 		p.skipEscNewl()
 	}
 	if p.r == '[' {
@@ -1928,7 +1968,8 @@ func (p *Parser) paramExp() *ParamExp {
 	}
 	tokRune := p.r
 	p.pos = p.nextPos()
-	p.tok = p.paramTokenJoining(p.r, !zshBraced)
+	// A continued colon operator must still be distinguished from a slice.
+	p.tok = p.paramTokenJoining(p.r, !zshBraced || p.r == ':')
 	if p.tok == rightBrace {
 		pe.Rbrace = p.pos
 		restore()
@@ -1938,7 +1979,7 @@ func (p *Parser) paramExp() *ParamExp {
 	if !zshBraced {
 		p.skipEscNewl()
 	}
-	if p.tok != _EOF && (pe.Length || pe.Width || pe.IsSet) {
+	if p.tok != _EOF && !zshBraced && (pe.Length || pe.Width || pe.IsSet) {
 		p.curErr("cannot combine multiple parameter expansion operators")
 	}
 	switch p.tok {
@@ -2071,6 +2112,17 @@ zshPrefixLoop:
 		default:
 			break zshPrefixLoop
 		}
+		if !pe.Short {
+			prefix := p.r
+			p.rune()
+			*field = OptOn
+			if p.skipEscNewl() == prefix {
+				p.rune()
+				p.skipEscNewl()
+				*field = OptOff
+			}
+			continue
+		}
 		next, after := p.peekTwo()
 		state := OptOn
 		check := next
@@ -2083,7 +2135,7 @@ zshPrefixLoop:
 		}
 		// For the short form, only treat as a prefix if followed by something
 		// that could start a parameter name or another zsh prefix.
-		if pe.Short && check != '=' && check != '~' && check != '^' &&
+		if check != '=' && check != '~' && check != '^' &&
 			!paramNameStartRune(check) {
 			break zshPrefixLoop
 		}
@@ -2093,15 +2145,6 @@ zshPrefixLoop:
 		p.rune()
 		*field = state
 	}
-}
-
-func (p *Parser) zshParamNameStart() bool {
-	r := p.peek()
-	if paramNameStartRune(r) || r == '"' || r == utf8.RuneSelf {
-		p.rune()
-		return true
-	}
-	return false
 }
 
 func longParamNameStart(r rune) bool {
@@ -2125,6 +2168,9 @@ func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
 	if p.r == '"' {
 		quotePos = p.nextPos()
 		p.rune()
+		if p.zshParam {
+			p.skipEscNewl()
+		}
 	}
 	if p.r != '$' {
 		if quotePos.IsValid() {
@@ -2133,7 +2179,10 @@ func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
 		return illegalTok, Pos{}
 	}
 	switch p1 := p.peek(); p1 {
-	case '{', '(':
+	case '{', '(', '[':
+		if p1 == '[' && (!p.zshParam || !pe.Length) {
+			break
+		}
 		p.pos = p.nextPos()
 		p.checkLang(p.pos, LangZsh, "nested parameter expansions")
 		if p.err != nil {
@@ -2141,10 +2190,18 @@ func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
 		}
 		p.rune()
 		p.rune()
-		if p1 == '{' {
+		switch p1 {
+		case '{':
 			left = dollBrace
-		} else { // '('
-			left = dollParen
+		case '[':
+			left = dollBrack
+		case '(':
+			if p.r == '(' {
+				p.rune()
+				left = dollDblParen
+			} else {
+				left = dollParen
+			}
 		}
 	}
 	return left, quotePos
@@ -2162,6 +2219,10 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 			p.leaveNode()
 		case dollParen: // ${#$(nested command)}
 			wp = p.cmdSubst()
+		case dollDblParen, dollBrack:
+			p.enterNode()
+			wp = p.wordPart()
+			p.leaveNode()
 		default: // dollar
 			p.posErr(pe.Pos(), "invalid nested parameter expansion")
 		}
@@ -2188,27 +2249,16 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 	// The parameter name itself, like $foo or $?.
 	switch p.r {
 	case '?', '-':
-		if (pe.Short || p.zshParam) && pe.Length && p.peek() != '}' {
-			// actually ${#-default}, not ${#-}; fix the ambiguity
+		if pe.Short && pe.Length && p.peek() != '}' {
 			pe.Length = false
-			if p.zshParam {
-				pos := p.nextPos()
-				pe.Param = p.lit(posAddCol(pos, -1), "#")
-				pe.Param.ValueEnd = pos
-			} else {
-				pe.Param = p.singleRuneLit(lengthPos, "#")
-			}
+			pe.Param = p.singleRuneLit(lengthPos, "#")
 			break
 		}
 		fallthrough
 	case '@', '*', '#', '!', '$':
 		r, pos := p.r, p.nextPos()
 		p.rune()
-		if p.zshParam {
-			pe.Param = p.lit(pos, string(r))
-		} else {
-			pe.Param = p.singleRuneLit(pos, string(r))
-		}
+		pe.Param = p.singleRuneLit(pos, string(r))
 	default:
 		// Note that $1a is equivalent to ${1}a, but ${1a} is not.
 		// POSIX Shell says the latter is unspecified behavior, so match Bash's behavior.
@@ -2767,7 +2817,8 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 			break
 		}
 		w := p.wordAnyNumber()
-		if p.got(leftParen) {
+		if p.tok == leftParen && (!p.lang.in(LangZsh) || w.Lit() == "") {
+			p.next()
 			p.posErr(w.Pos(), "invalid func name")
 		}
 		p.callExpr(s, w, false)
@@ -3434,6 +3485,20 @@ loop:
 			if p.lang.in(LangZsh) && p.r != ')' {
 				ce.Args = append(ce.Args, p.wordAnyNumber())
 				break
+			}
+			if p.lang == LangZsh && len(ce.Args) > 0 && len(ce.Assigns) == 0 && len(s.Redirs) == 0 {
+				names := make([]*Lit, 0, len(ce.Args))
+				for _, word := range ce.Args {
+					if name := word.Lit(); name != "" {
+						names = append(names, &Lit{Value: name, ValuePos: word.Pos(), ValueEnd: word.End()})
+					}
+				}
+				if len(names) == len(ce.Args) {
+					p.next()
+					p.follow(names[0].Pos(), "foo(", rightParen)
+					p.funcDecl(s, names[0].Pos(), false, true, names...)
+					return
+				}
 			}
 			p.unexpectedInCallExpr(ce)
 		case rightParen:
