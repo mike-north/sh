@@ -380,7 +380,7 @@ func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) (right, rightEnd
 
 func (p *Parser) arithmClose(ltok token, lpos Pos, old saveState) (right, rightEnd Pos) {
 	if p.tok == rightParen && ltok == dollDblParen &&
-		(p.lang != LangZsh || old.quote&(hdocBody|hdocBodyTabs) != 0) {
+		(p.lang != LangZsh || old.quote&(hdocBody|hdocBodyTabs) != 0 || old.zshGroupQuoted) {
 		p.skipEscNewl()
 	}
 	if p.tok != rightParen || p.r != ')' {

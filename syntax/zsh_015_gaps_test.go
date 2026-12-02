@@ -152,36 +152,73 @@ func TestZshContinuedArithmeticDelimiters(t *testing.T) {
 	const group = "printf '<%s>\\n' $" + continued + continued + "(printf %s \""
 	for _, tc := range []struct {
 		name, prefix, expansion, suffix, stdout string
-		inGroup, parseError                     bool
+		inGroup, splitCloser                    bool
 	}{
 		{"group opener", group, "$(" + continued + continued + "(1+2))", "\")\n", "<3>\n", true, false},
-		{"group closer", group, "$" + continued + "((1+2)" + continued + ")", "\")\n", "<3>\n", true, false},
+		{"group closer", group, "$" + continued + "((1+2)" + continued + ")", "\")\n", "<3>\n", true, true},
 		{"length opener", "printf '<%s>\\n' ${#", "$" + continued + "(" + continued + "(1+2))", "}\n", "<1>\n", false, false},
-		{"length expression", "printf '<%s>\\n' ${#", "$" + continued + "(((1+2)))", "}\n", "<1>\n", false, true},
+		{"length expression", "printf '<%s>\\n' ${#", "$" + continued + "(((1+2)))", "}\n", "<1>\n", false, false},
+		{"compact length expression", "printf '<%s>\\n' ${#", "$(((1+2)))", "}\n", "<1>\n", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			src := tc.prefix + tc.expansion + tc.suffix
-			stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
-			qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-			qt.Check(t, qt.Equals(stderr, ""))
-			qt.Check(t, qt.Equals(string(stdout), tc.stdout))
-			if tc.parseError {
-				parser := syntax.NewParser(syntax.Variant(lang))
-				_, err := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
-				qt.Check(t, qt.ErrorMatches(err, "2:9: not a valid parameter expansion operator: .*"))
-				return
+			dir := t.TempDir()
+			for pass := range 3 {
+				file := parseContinuation(t, lang, src)
+				part := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[2].Parts[0]
+				if tc.inGroup {
+					call := part.(*syntax.CmdSubst).Stmts[0].Cmd.(*syntax.CallExpr)
+					part = call.Args[2].Parts[0].(*syntax.DblQuoted).Parts[0]
+				} else {
+					part = part.(*syntax.ParamExp).NestedParam
+				}
+				arithmetic, ok := part.(*syntax.ArithmExp)
+				qt.Assert(t, qt.IsTrue(ok), qt.Commentf("got %T", part))
+				if pass == 0 {
+					qt.Check(t, qt.Equals(arithmetic.Pos().Offset(), uint(len(tc.prefix))))
+					qt.Check(t, qt.Equals(arithmetic.End().Offset(), uint(len(tc.prefix+tc.expansion))))
+					qt.Check(t, qt.Equals(arithmetic.RightEnd.IsValid(), tc.splitCloser))
+				}
+				stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
+				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+				qt.Check(t, qt.Equals(stderr, ""))
+				qt.Check(t, qt.Equals(string(stdout), tc.stdout))
+				printed := formatContinuation(t, lang, file)
+				if pass > 0 {
+					qt.Check(t, qt.Equals(printed, src))
+				}
+				src = printed
 			}
-			file := parseContinuation(t, lang, src)
-			part := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[2].Parts[0]
-			if tc.inGroup {
-				call := part.(*syntax.CmdSubst).Stmts[0].Cmd.(*syntax.CallExpr)
-				part = call.Args[2].Parts[0].(*syntax.DblQuoted).Parts[0]
-			} else {
-				part = part.(*syntax.ParamExp).NestedParam
-			}
-			qt.Check(t, qt.Equals(typeName(part), "*syntax.CmdSubst"))
 		})
+	}
+}
+
+func TestZshGroupArithmeticCommandFallback(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	// Zsh's arithmetic probe falls back to a command and drops the
+	// continued prefix, leaving the rest of the quoted word as text.
+	src := "printf '<%s>\\n' $" + continued + continued + "(printf %s \"$((" +
+		continued + "printf X); printf Y)\")\n"
+	dir := t.TempDir()
+	for pass := range 3 {
+		file := parseContinuation(t, lang, src)
+		group := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[2].Parts[0].(*syntax.CmdSubst)
+		call := group.Stmts[0].Cmd.(*syntax.CallExpr)
+		parts := call.Args[2].Parts[0].(*syntax.DblQuoted).Parts
+		qt.Assert(t, qt.HasLen(parts, 2))
+		qt.Check(t, qt.Equals(typeName(parts[0]), "*syntax.CmdSubst"))
+		qt.Check(t, qt.Equals(parts[1].(*syntax.Lit).Value, "; printf Y)"))
+		stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
+		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+		qt.Check(t, qt.Equals(stderr, ""))
+		qt.Check(t, qt.Equals(string(stdout), "<X;>\n<printf>\n<Y)>\n"))
+		printed := formatContinuation(t, lang, file)
+		if pass > 0 {
+			qt.Check(t, qt.Equals(printed, src))
+		}
+		src = printed
 	}
 }
 

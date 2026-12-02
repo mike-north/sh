@@ -540,15 +540,16 @@ type Parser struct {
 	zshParam     bool
 	// A continued Zsh dollar can leave the opening parentheses to the word
 	// lexer. Its command uses that outer word's lexical restrictions.
-	zshGroupStart Pos
-	zshGroup      bool
-	parens        *parenLookahead
-	parenStorage  *parenLookahead
-	probeRune     rune
-	probeZshTick  bool
-	parenScout    bool
-	parenDepth    int
-	mkshArithm    bool
+	zshGroupStart  Pos
+	zshGroup       bool
+	zshGroupQuoted bool // continuations were removed from a parenthesized word's double quotes
+	parens         *parenLookahead
+	parenStorage   *parenLookahead
+	probeRune      rune
+	probeZshTick   bool
+	parenScout     bool
+	parenDepth     int
+	mkshArithm     bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -671,7 +672,7 @@ func (p *Parser) reset() {
 	p.quote, p.forbidNested = noState, false
 	p.paramExpKeepCR = false
 	p.zshParam = false
-	p.zshGroupStart, p.zshGroup = Pos{}, false
+	p.zshGroupStart, p.zshGroup, p.zshGroupQuoted = Pos{}, false, false
 	if p.parens != nil {
 		p.releaseParenLookahead()
 	}
@@ -837,16 +838,20 @@ const (
 )
 
 type saveState struct {
-	quote       quoteState
-	buriedHdocs int
-	zshGroup    bool
+	quote          quoteState
+	buriedHdocs    int
+	zshGroup       bool
+	zshGroupQuoted bool
 }
 
 func (p *Parser) preNested(quote quoteState) (s saveState) {
 	s.quote, s.buriedHdocs = p.quote, p.buriedHdocs
-	s.zshGroup = p.zshGroup
+	s.zshGroup, s.zshGroupQuoted = p.zshGroup, p.zshGroupQuoted
 	switch quote {
-	case subCmd, subCmdBckquo, subCmdBraces, arithmExpr:
+	case subCmd, subCmdBckquo, subCmdBraces:
+		p.zshGroupQuoted = false
+		fallthrough
+	case arithmExpr:
 		p.zshGroup = false
 	}
 	p.buriedHdocs, p.quote = len(p.heredocs), quote
@@ -855,7 +860,7 @@ func (p *Parser) preNested(quote quoteState) (s saveState) {
 
 func (p *Parser) postNested(s saveState) {
 	p.quote, p.buriedHdocs = s.quote, s.buriedHdocs
-	p.zshGroup = s.zshGroup
+	p.zshGroup, p.zshGroupQuoted = s.zshGroup, s.zshGroupQuoted
 }
 
 func init() {
@@ -1809,14 +1814,17 @@ func (p *Parser) dblQuoted() *DblQuoted {
 	q := &alloc.quoted
 	old := p.quote
 	oldSubQuoted := p.zshSubQuoted
+	oldGroupQuoted := p.zshGroupQuoted
 	// Within a subscript's own double quotes, Zsh leaves an escaped
 	// double quote in the backquoted command for that command to parse.
 	p.zshSubQuoted = old == zshSubPattern
+	p.zshGroupQuoted = oldGroupQuoted || p.zshGroup
 	p.quote = dblQuotes
 	p.next()
 	q.Parts = p.wordParts(alloc.parts[:0])
 	p.quote = old
 	p.zshSubQuoted = oldSubQuoted
+	p.zshGroupQuoted = oldGroupQuoted
 	q.Right = p.pos
 	if !p.got(dblQuote) {
 		if p.recoverError() {
@@ -2258,7 +2266,7 @@ func (p *Parser) nestedParameterStart(pe *ParamExp, doubleQuoted bool) (left tok
 			opener = p.rune()
 			multiple = opener == escNewl
 			opener = p.skipEscNewl()
-			if doubleQuoted && !p.zshGroup && opener != '[' {
+			if doubleQuoted && !p.zshGroupQuoted && opener != '[' {
 				return illegalTok, quotePos, dollarPos
 			}
 		}
@@ -2279,22 +2287,21 @@ func (p *Parser) nestedParameterStart(pe *ParamExp, doubleQuoted bool) (left tok
 		if !dollarPos.IsValid() {
 			p.rune()
 		}
-		next := p.rune()
 		switch opener {
 		case '{':
+			p.rune()
 			p.skipEscNewl()
 			left = dollBrace
 		case '[':
+			p.rune()
 			left = dollBrack
 		case '(':
-			if multiple && !doubleQuoted {
+			if multiple && !doubleQuoted && !p.zshGroupQuoted {
 				p.zshGroupStart = p.pos
-				left = dollParen
-			} else if next == '(' {
 				p.rune()
-				left = dollDblParen
-			} else {
 				left = dollParen
+			} else {
+				left = p.dollarParen()
 			}
 		}
 	}
