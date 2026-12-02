@@ -315,6 +315,7 @@ func TestHeredocCloserAndPartialRoundtrip(t *testing.T) {
 	}{
 		{"tab stripping with CRLF", "cat <<-'EOF'\r\n\tEOF\r\n", "cat <<-'EOF'\r\nEOF\r\n", syntax.LangPOSIX, syntax.NewPos(15, 2, 2), syntax.NewPos(19, 2, 6)},
 		{"partial with source gap", "wc -c <<-'E'\nE\r\n\x00\t", "wc -c <<-'E'\nE\r\n\t", syntax.LangBash, syntax.Pos{}, syntax.Pos{}},
+		{"Zsh literal NUL delimiter", "cat <<'A\x00B'\nbody\nA\x00B\n", "cat <<'A\x00B'\nbody\nA\x00B\n", syntax.LangZsh, syntax.NewPos(17, 3, 1), syntax.NewPos(20, 3, 4)},
 		{"Zsh NUL delimiter", "cat <<$'\\0'\nbody\n\x00\n", "cat <<$'\\0'\nbody\n\x00\n", syntax.LangZsh, syntax.NewPos(17, 3, 1), syntax.NewPos(18, 3, 2)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

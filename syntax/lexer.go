@@ -108,7 +108,8 @@ retry:
 		switch b {
 		case '\x00':
 			// Zsh preserves NULs in here-document data and delimiters.
-			if p.lang != LangZsh || !p.inHeredocBody() {
+			if p.lang != LangZsh || !p.inHeredocBody() &&
+				p.quote != hdocWord && (p.quote != dblQuotes || !p.forbidNested) {
 				p.col++
 				goto retry
 			}
@@ -605,6 +606,19 @@ func (p *Parser) peekTwo() (byte, byte) {
 	return p.bs[p.bsp], p.bs[p.bsp+1]
 }
 
+// heredocOpRune reads the first rune after << or <<-. The parser has
+// not yet entered hdocWord, but a Zsh NUL belongs to the opening word.
+func (p *Parser) heredocOpRune() rune {
+	if p.lang != LangZsh {
+		return p.rune()
+	}
+	old := p.quote
+	p.quote = hdocWord
+	r := p.rune()
+	p.quote = old
+	return r
+}
+
 func (p *Parser) regToken(r rune) token {
 	switch r {
 	case '=': // followed by '(' for array assignments or Zsh process substitutions
@@ -711,9 +725,9 @@ func (p *Parser) regToken(r rune) token {
 	case '<':
 		switch p.rune() {
 		case '<':
-			switch p.rune() {
+			switch p.heredocOpRune() {
 			case '-':
-				p.rune()
+				p.heredocOpRune()
 				return dashHdoc
 			case '<':
 				p.rune()

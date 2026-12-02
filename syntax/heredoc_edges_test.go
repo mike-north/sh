@@ -180,12 +180,41 @@ func TestPartialBackquoteHeredocLayouts(t *testing.T) {
 
 func TestZshLiteralNULHeredocDelimiter(t *testing.T) {
 	t.Parallel()
-	for _, word := range []string{"'A\x00B'", "\"A\x00B\"", "A\x00B"} {
-		t.Run(word, func(t *testing.T) {
+	for _, tc := range []struct {
+		word, closer string
+	}{
+		{"'A\x00B'", "A\x00B"},
+		{"'\x00B'", "\x00B"},
+		{"\"A\x00B\"", "A\x00B"},
+		{"A\x00B", "A\x00B"},
+		{"\x00B", "\x00B"},
+		{"-\x00B", "\x00B"},
+		{" '\x00B'", "\x00B"},
+	} {
+		t.Run(tc.word, func(t *testing.T) {
 			t.Parallel()
-			src := "cat <<" + word + "\nbody\nA\x00B\nprintf 'after\\n'\n"
-			_, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(src), "")
-			qt.Check(t, qt.ErrorMatches(err, ".*unclosed here-document.*"))
+			prefix := "cat <<" + tc.word + "\nbody\n"
+			source := prefix + tc.closer + "\nprintf 'after\\n'\n"
+			parser := NewParser(Variant(LangZsh))
+			want := source
+			if strings.HasPrefix(tc.word, " ") {
+				want = strings.Replace(source, "<< ", "<<", 1)
+			}
+			if strings.HasPrefix(tc.word, "-") {
+				want = strings.Replace(want, "\nbody\n", "\n\tbody\n", 1)
+			}
+			for range 2 {
+				f, err := parser.Parse(iotest.OneByteReader(strings.NewReader(source)), "")
+				qt.Assert(t, qt.IsNil(err))
+				redir := f.Stmts[0].Redirs[0]
+				qt.Check(t, qt.Equals(redir.CloseEnd.Offset()-redir.ClosePos.Offset(), uint(len(tc.closer))))
+				for _, mode := range []LangVariant{LangAuto, LangZsh} {
+					var out strings.Builder
+					qt.Assert(t, qt.IsNil(NewPrinter(printerVariant(mode)).Print(&out, f)))
+					qt.Check(t, qt.Equals(out.String(), want))
+					source = out.String()
+				}
+			}
 		})
 	}
 }

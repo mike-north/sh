@@ -833,7 +833,7 @@ type heredocWordFlags struct {
 // printed opener contains exactly the expected operator and delimiter word.
 func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, r *Redirect, autoDialect bool) ([]byte, bool, bool, error) {
 	op := r.Op
-	if !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
+	if !utf8.ValidString(text) || p.lang != LangZsh && strings.ContainsRune(text, '\x00') {
 		return nil, false, false, errors.New("invalid bytes in printed heredoc delimiter")
 	}
 	p.reset()
