@@ -962,6 +962,21 @@ func TestPrintZshFuncDeclKeywordNextLine(t *testing.T) {
 	})
 }
 
+func TestPrintKeepPaddingZshFuncDeclNames(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"\t", "\v", "\f"} {
+		parser := NewParser(Variant(LangZsh))
+		prefix := "f p/\\" + layout + "()"
+		const body = "{ :; }\n"
+		file, err := parser.Parse(strings.NewReader(prefix+"    "+body), "")
+		qt.Assert(t, qt.IsNil(err))
+		printer := NewPrinter(KeepPadding(true))
+		printed, err := strPrint(printer, file)
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.Equals(printed, prefix+"  "+body))
+	}
+}
+
 func TestPrintMultiline(t *testing.T) {
 	t.Parallel()
 	prog := parsePath(t, canonicalPath)
