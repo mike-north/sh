@@ -232,3 +232,15 @@ func TestZshContinuationInSubscriptAndOperand(t *testing.T) {
 	param := arg.Parts[0].(*syntax.ParamExp).Param
 	qt.Check(t, qt.Equals(param.End().Offset(), uint(strings.IndexByte(special, '?')+1)))
 }
+
+func TestZshContinuationInColonOperator(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	for _, prefix := range []string{"+", "#"} {
+		src := "x=abcabc; printf '<%s>\\n' \"${" + continued + prefix + "x:" + continued + "-1}\"\n"
+		file := parseContinuation(t, lang, src)
+		arg := file.Stmts[1].Cmd.(*syntax.CallExpr).Args[2].Parts[0].(*syntax.DblQuoted)
+		param := arg.Parts[0].(*syntax.ParamExp)
+		qt.Check(t, qt.IsNotNil(param.Slice))
+	}
+}
