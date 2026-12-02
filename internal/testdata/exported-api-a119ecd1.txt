@@ -521,6 +521,7 @@ type ArithmCmd struct {
 }
 type ArithmExp struct {
 	Left, Right Pos
+	RightEnd    Pos
 	Bracket     bool
 	Unsigned    bool
 	X           ArithmExpr
