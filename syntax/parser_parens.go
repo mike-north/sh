@@ -357,8 +357,11 @@ func (p *Parser) scanParen(comments, heredoc bool) (result parenScan) {
 					continue
 				}
 				p.parseParenPlan(plan)
-			} else {
-				p.wordPart()
+			} else if p.wordPart() == nil {
+				// An enclosing backquote can end the word without
+				// consuming the token. Leave the syntax error to the
+				// regular parser.
+				break
 			}
 			blank = false
 			continue
