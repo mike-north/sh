@@ -214,6 +214,9 @@ func (p *Parser) fill() (n int) {
 		// If we decided to stop for any reason, do not bother reading either.
 		return 0
 	}
+	if p.parens != nil {
+		return p.fillParenLookahead()
+	}
 	p.offs += int64(p.bsp)
 	left := len(p.bs) - int(p.bsp)
 	copy(p.readBuf[:left], p.readBuf[p.bsp:])
@@ -355,6 +358,10 @@ func (p *Parser) next() {
 func (p *Parser) nextToken() bool {
 	if p.r == runeEOF {
 		p.tok = _EOF
+		return false
+	}
+	if p.quote == parenProbe {
+		p.nextParenProbe()
 		return false
 	}
 	p.spaced = false
@@ -903,13 +910,15 @@ func (p *Parser) dollarToken(quoted bool) token {
 		}
 	case '(':
 		r := p.rune()
-		if p.lang == LangPOSIX {
-			// Dash joins the opener and requires arithmetic when the two
-			// parentheses are adjacent in the logical input.
-			r = p.skipEscNewl()
+		if r == escNewl {
+			if p.lang == LangZsh {
+				// Zsh considers at most one continuation at this site.
+				r = p.rune()
+			} else {
+				r = p.skipEscNewl()
+			}
 		}
 		if r == '(' {
-			p.rune()
 			return dollDblParen
 		}
 		return dollParen

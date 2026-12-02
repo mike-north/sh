@@ -18,20 +18,19 @@ func TestArithmeticDisambiguation(t *testing.T) {
 				f, err := p.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
 				qt.Assert(t, qt.IsNil(err))
 				_, arithmetic := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts[0].(*ArithmExp)
-				// Known divergence for Bash, Bats, mksh and Zsh. Their
-				// split openers still use the command grammar (sh-ast#125).
-				qt.Check(t, qt.Equals(arithmetic, lang == LangPOSIX))
+				qt.Check(t, qt.IsTrue(arithmetic))
 			}
 
 			const continuedCloser = "echo $((1)\\\n\\\n)tail"
 			f, err := p.Parse(iotest.OneByteReader(strings.NewReader(continuedCloser)), "")
-			if lang == LangZsh {
-				// Zsh uses the command fallback here (sh-ast#125 item 5).
-				qt.Check(t, qt.IsNotNil(err))
-				return
-			}
 			qt.Assert(t, qt.IsNil(err))
 			parts := f.Stmts[0].Cmd.(*CallExpr).Args[1].Parts
+			if lang == LangZsh {
+				cmd := parts[0].(*CmdSubst)
+				qt.Check(t, qt.Equals(cmd.Right, NewPos(14, 3, 1)))
+				qt.Check(t, qt.Equals(cmd.End(), parts[1].Pos()))
+				return
+			}
 			ar := parts[0].(*ArithmExp)
 			qt.Check(t, qt.Equals(ar.Left, NewPos(5, 1, 6)))
 			qt.Check(t, qt.Equals(ar.Right, NewPos(9, 1, 10)))
@@ -42,11 +41,36 @@ func TestArithmeticDisambiguation(t *testing.T) {
 	}
 }
 
+func TestAmbiguousArithmeticRejections(t *testing.T) {
+	t.Parallel()
+	for lang := range langResolvedVariants.bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			t.Parallel()
+			p := NewParser(Variant(lang), KeepComments(true))
+			for _, opener := range []string{"$((", "$(\\\n("} {
+				for _, body := range []string{
+					"printf first))", "printf one # ' ))\n); printf two)",
+					"cat <<'EOF'\n))\nEOF\n); printf second)",
+				} {
+					for _, quote := range []string{"", "\""} {
+						src := "echo " + quote + opener + body + quote + "\n"
+						_, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
+						qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", src))
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestPOSIXArithmeticDoesNotFallBack(t *testing.T) {
 	t.Parallel()
 	p := NewParser(Variant(LangPOSIX))
 	for _, opener := range []string{"$((", "$(\\\n(", "$\\\n(\\\n("} {
-		for _, rest := range []string{"printf first))", "printf first); printf second)", "printf first) )"} {
+		for _, rest := range []string{
+			"printf first))", "printf first); printf second)", "printf first) )",
+			"foo) )", "echo a); (echo b))",
+		} {
 			src := "echo " + opener + rest
 			_, err := p.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
 			qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", src))

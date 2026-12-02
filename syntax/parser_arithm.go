@@ -1,5 +1,7 @@
 package syntax
 
+import "strings"
+
 // compact specifies whether we allow spaces between expressions.
 // This is true for let
 func (p *Parser) arithmExpr(compact bool) ArithmExpr {
@@ -221,6 +223,14 @@ func (p *Parser) arithmExprValue(compact bool) ArithmExpr {
 		fallthrough
 	default:
 		if w := p.getWord(); w != nil {
+			if p.quote == arithmExpr {
+				for _, part := range w.Parts {
+					if q, ok := part.(*SglQuoted); ok && !q.Dollar &&
+						len(q.Value) > 1 && !strings.ContainsRune(q.Value, '\\') {
+						p.posErr(q.Pos(), "multi-character constant in arithmetic expression")
+					}
+				}
+			}
 			x = w
 		} else {
 			return nil
@@ -361,7 +371,16 @@ func (p *Parser) matchedArithm(lpos Pos, left, right token) {
 }
 
 func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) (right, rightEnd Pos) {
-	if p.tok == rightParen && ltok == dollDblParen && p.lang != LangZsh {
+	right, rightEnd = p.arithmClose(ltok, lpos, old)
+	if !right.IsRecovered() {
+		p.next()
+	}
+	return right, rightEnd
+}
+
+func (p *Parser) arithmClose(ltok token, lpos Pos, old saveState) (right, rightEnd Pos) {
+	if p.tok == rightParen && ltok == dollDblParen &&
+		(p.lang != LangZsh || old.quote&(hdocBody|hdocBodyTabs) != 0) {
 		p.skipEscNewl()
 	}
 	if p.tok != rightParen || p.r != ')' {
@@ -378,6 +397,5 @@ func (p *Parser) arithmEnd(ltok token, lpos Pos, old saveState) (right, rightEnd
 	right = p.pos
 	p.rune()
 	p.postNested(old)
-	p.next()
 	return right, rightEnd
 }

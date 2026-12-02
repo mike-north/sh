@@ -52,11 +52,20 @@ def inputs():
         "case pattern": "case x in x) printf first;; esac); printf second)",
         "tilde assignment": "a=~~~~~~~~1; printf %s \"$a\"); printf second)",
         "leading continuation": CONT + "printf first); printf second)",
+        "continuation inside argument": "printf fir" + CONT + "st); printf second)",
+        "two continuations inside arguments": "printf fir" + CONT + "st; printf ta"
+        + CONT + "il); printf second)",
+        "ordinary newline in fallback": "\nprintf first); printf second)",
+        "fallback with parenthesized case pattern": "case x in (x) printf first;; esac); printf second)",
+        "arithmetic with ordinary command": "$(printf 4) + 3))",
+        "arithmetic with parameter operand": "${a:-4} + 3))",
+        "backquote and nested arithmetic": "`printf %s $((1+2))` + 4))",
     }
     for name, body in bodies.items():
         for spelling, opener in {
             "compact": "$((",
             "split": "$(" + CONT + "(",
+            "split twice": "$(" + CONT * 2 + "(",
             "both sites": "$" + CONT + "(" + CONT + "(",
             "spaced control": "$( (",
         }.items():
@@ -67,6 +76,7 @@ def inputs():
         'x=ok; ' + PRINTF + '"${x:+$(' + CONT + '(printf first # ))\n); printf second)}"\n'
     )
     yield "heredoc arithmetic", "cat <<EOF\n$((" + "1)" + CONT + ")\nEOF\n"
+    yield "heredoc continued opener", "cat <<EOF\n$(" + CONT + "(1+2))\nEOF\n"
 
 
 def run(command, source, directory):
