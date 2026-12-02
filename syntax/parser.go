@@ -3424,7 +3424,7 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	}
 	hasParens := p.got(leftParen)
 	var bodyPrefix []*Lit
-	if firstDollar >= 0 && !hasParens && !p.stopToken() && !p.peekRedir() && !(p.tok == _LitWord && p.val == "{") {
+	if firstDollar >= 0 && p.zshFuncHasMoreWordParts(hasParens) {
 		// Another word part in the header is outside the trailing-dollar
 		// form. Keep the previous parsing of those words as the body.
 		bodyPrefix = names[firstDollar:]
@@ -3456,6 +3456,10 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 		p.follow(fpos, "function foo(", rightParen)
 	}
 	p.funcDecl(s, fpos, true, hasParens, rawDollarHeaderEnd, bodyPrefix, names...)
+}
+
+func (p *Parser) zshFuncHasMoreWordParts(hasParens bool) bool {
+	return !hasParens && !p.stopToken() && !p.peekRedir() && !(p.tok == _LitWord && p.val == "{")
 }
 
 func (p *Parser) zshFuncDollarName() *Lit {
@@ -3627,6 +3631,7 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 		RsrvWord: long,
 		Parens:   withParens,
 	}
+	moreNameParts := long && p.lang == LangZsh && p.zshFuncHasMoreWordParts(withParens)
 	if rawDollarHeaderEnd != nil {
 		for p.tok == _Newl || p.tok == semicolon {
 			p.next()
@@ -3650,8 +3655,8 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 		if fd.Body == nil {
 			p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
 		}
-	} else if len(bodyPrefix) > 0 {
-		if nested, ok := fd.Body.Cmd.(*FuncDecl); ok && len(fd.Body.Redirs) == 0 {
+	} else if moreNameParts {
+		if nested, ok := fd.Body.Cmd.(*FuncDecl); ok && !nested.RsrvWord && len(fd.Body.Redirs) == 0 {
 			// The fallback recognized a bare declaration on the same
 			// logical line. Its literal names belong to this header.
 			if nested.Name != nil {

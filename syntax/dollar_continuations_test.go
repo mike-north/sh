@@ -148,6 +148,7 @@ func TestZshKeywordFunctionDollarNames(t *testing.T) {
 		{"semicolon before declaration", "function f p/$; g () { :; }\n", "function f p/$\ng() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
 		{"another dollar word part", "function f p/$ $name\n", "function f p/$ $name\n", []string{"f"}, false, "*syntax.CallExpr"},
 		{"continued header with literal dollar parts", "function f " + continued + "p/$ a$: () { :; }\n", "function f p/$ a$:() { :; }\n", []string{"f", "p/$", "a$:"}, true, "*syntax.Block"},
+		{"literal part before raw dollar name", "function f " + continued + "a$: p/$ () { :; }\n", "function f a$: p/$ () { :; }\n", []string{"f", "a$:", "p/$"}, true, "*syntax.Block"},
 		{"adjacent redirect", "function f p/$> /dev/null { :; }\n", "function f p/$ { :; } >/dev/null\n", []string{"f", "p/$"}, false, "*syntax.Block"},
 		{"implicit empty body", "function p/$", "function p/$\n", []string{"p/$"}, false, "<nil>"},
 		{"implicit empty body with parentheses", "function p/$ ()\n", "function p/$ ()\n", []string{"p/$"}, true, "<nil>"},
