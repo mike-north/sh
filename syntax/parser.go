@@ -2807,7 +2807,7 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 			if p.lang.in(LangPOSIX) && !ValidName(name.Value) {
 				p.posErr(name.Pos(), "invalid func name")
 			}
-			p.funcDecl(s, name.ValuePos, false, true, name)
+			p.funcDecl(s, name.ValuePos, false, true, false, name)
 		} else {
 			w := p.wordOne(name)
 			if p.lang.in(LangZsh) && !p.spaced {
@@ -2841,7 +2841,7 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 			if p.tok == _LitWord && p.val == "{" {
 				p.checkLang(fpos, LangZsh, "anonymous functions")
 			}
-			p.funcDecl(s, fpos, false, true)
+			p.funcDecl(s, fpos, false, true, false)
 			break
 		}
 		p.subshell(s)
@@ -3396,12 +3396,14 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	fpos := p.pos
 	p.next()
 	names := make([]*Lit, 0, 1)
+	rawDollar := false
 	for {
 		var name *Lit
 		if p.tok == _LitWord && p.val != "{" {
 			name = p.lit(p.pos, p.val)
 		} else if p.lang == LangZsh {
 			name = p.zshFuncDollarName()
+			rawDollar = rawDollar || name != nil
 		}
 		if name == nil {
 			break
@@ -3426,7 +3428,7 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	if hasParens {
 		p.follow(fpos, "function foo(", rightParen)
 	}
-	p.funcDecl(s, fpos, true, hasParens, names...)
+	p.funcDecl(s, fpos, true, hasParens, rawDollar, names...)
 }
 
 func (p *Parser) zshFuncDollarName() *Lit {
@@ -3458,7 +3460,7 @@ func (p *Parser) zshFuncTrailingDollar() bool {
 		return false
 	}
 	switch p.r {
-	case ' ', '\t', '\n', '\r', runeEOF:
+	case ' ', '\t', '\n', '\r', ';', runeEOF:
 		return true
 	case '(':
 		// After multiple continuations the lexer can leave () outside
@@ -3555,7 +3557,7 @@ loop:
 				if len(names) == len(ce.Args) {
 					p.next()
 					p.follow(names[0].Pos(), "foo(", rightParen)
-					p.funcDecl(s, names[0].Pos(), false, true, names...)
+					p.funcDecl(s, names[0].Pos(), false, true, false, names...)
 					return
 				}
 			}
@@ -3585,7 +3587,7 @@ loop:
 	s.Cmd = ce
 }
 
-func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, names ...*Lit) {
+func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens, zshRawDollar bool, names ...*Lit) {
 	fd := &FuncDecl{
 		Position: pos,
 		RsrvWord: long,
@@ -3596,10 +3598,23 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, names ...*Lit
 	} else {
 		fd.Names = names
 	}
-	p.got(_Newl)
+	if zshRawDollar {
+		for p.tok == _Newl || p.tok == semicolon {
+			p.next()
+		}
+	} else {
+		p.got(_Newl)
+	}
+	comments := p.accComs
 	// TODO: reject any body which isn't a compound command, like a quoted word
 	if fd.Body = p.getStmt(false, false, true); fd.Body == nil {
-		p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
+		if zshRawDollar && p.tok == _EOF && p.err == nil {
+			// Zsh permits an empty short body at EOF. Anchor the empty
+			// statement at EOF without inventing source braces.
+			fd.Body = &Stmt{Position: p.nextPos(), Comments: comments}
+		} else {
+			p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
+		}
 	}
 	s.Cmd = fd
 }

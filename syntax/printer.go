@@ -1730,6 +1730,11 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			p.w.WriteString("()")
 			p.wantSpace = spaceNotRequired
 		}
+		bodyComments := cmd.Body.Comments
+		if dollarName && cmd.RsrvWord && cmd.Body.Cmd == nil && len(cmd.Body.Redirs) == 0 {
+			p.comments(bodyComments...)
+			break
+		}
 		// A literal dollar can make the parser represent the rest of a
 		// Zsh keyword declaration as a nested FuncDecl. If it starts on
 		// the header line, keep it there so it still declares those names.
@@ -1742,9 +1747,15 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		keywordWithoutParens := cmd.RsrvWord && !cmd.Parens
 		bodyContinuesHeader := keywordWithoutParens && nestedFunc && cmd.Body.Pos().Line() == headerLine
 		// Keep words and () from a short Zsh body out of the header.
-		_, blockBody := cmd.Body.Cmd.(*Block)
-		bodyNeedsNewline := keywordWithoutParens && bodyOnLaterLine &&
-			(nestedFunc && !nested.RsrvWord || dollarName && !blockBody)
+		block, blockBody := cmd.Body.Cmd.(*Block)
+		bodyNeedsNewline := keywordWithoutParens && (bodyOnLaterLine &&
+			(nestedFunc && !nested.RsrvWord || dollarName && (!blockBody || !p.minify && len(bodyComments) > 0)) ||
+			dollarName && blockBody && p.minify && len(block.Stmts) == 0)
+		if bodyNeedsNewline {
+			p.advanceLine(headerLine)
+			p.comments(bodyComments...)
+			bodyComments = nil
+		}
 		if bodyNeedsNewline || p.funcNextLine && !bodyContinuesHeader {
 			p.newline(Pos{}, false)
 			p.indent()
@@ -1752,7 +1763,7 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			p.space()
 		}
 		p.advanceLine(cmd.Body.Pos().Line())
-		p.comments(cmd.Body.Comments...)
+		p.comments(bodyComments...)
 		p.stmt(cmd.Body)
 	case *CaseClause:
 		p.w.WriteString("case ")

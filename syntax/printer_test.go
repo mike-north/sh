@@ -895,6 +895,7 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 		{"single dollar name", "p/$ () { :; }\n", ""},
 		{"keyword dollar name", "function f p/$ () { :; }\n", ""},
 		{"keyword raw dollar without parentheses", "function f p/$ { :; }\n", ""},
+		{"keyword raw dollar empty braces", "function f p/$ { }\n", ""},
 		{"keyword continued header", "function f \\\np/$ () { :; }\n", "function f p/$ () { :; }\n"},
 		{"keyword split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n"},
 		{"keyword split after dollar", "function f p/$\n() { :; }\n", ""},
@@ -973,6 +974,34 @@ func TestPrintZshFuncDeclKeywordNextLine(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestPrintZshFuncDeclKeywordComments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{
+		"function f p/$ # header\necho hi\n",
+		"function f p/$ # header\n{ :; }\n",
+		"function f p/$ # header\n{}\n",
+		"function f p/$ # header\n() { :; }\n",
+		"function f # header\np/$ () { :; }\n",
+	} {
+		parser := NewParser(Variant(LangZsh), KeepComments(true))
+		file, err := parser.Parse(strings.NewReader(tc), "")
+		qt.Assert(t, qt.IsNil(err))
+		for _, opts := range [][]PrinterOption{nil, {FunctionNextLine(true)}, {KeepPadding(true)}, {SingleLine(true)}, {Minify(true)}} {
+			printer := NewPrinter(opts...)
+			printed, err := strPrint(printer, file)
+			qt.Assert(t, qt.IsNil(err))
+			if !printer.minify {
+				qt.Check(t, qt.Equals(strings.SplitN(printed, "\n", 2)[0], strings.SplitN(tc, "\n", 2)[0]))
+			}
+			second, err := parser.Parse(strings.NewReader(printed), "")
+			qt.Assert(t, qt.IsNil(err))
+			twice, err := strPrint(printer, second)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(twice, printed))
+		}
 	}
 }
 

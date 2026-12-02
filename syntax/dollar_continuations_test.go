@@ -143,6 +143,9 @@ func TestZshKeywordFunctionDollarNames(t *testing.T) {
 		{"two continuations after dollar", "function f p/$" + continued + continued + "() { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
 		{"newline after dollar", "function f p/$\n () { :; }\n", "function f p/$\n() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
 		{"short body", "function p/$ f\n : ok\n", "function p/$ f\n: ok\n", []string{"p/$", "f"}, false, "*syntax.CallExpr"},
+		{"semicolon before brace", "function f p/$;{ :; }\n", "function f p/$ { :; }\n", []string{"f", "p/$"}, false, "*syntax.Block"},
+		{"implicit empty body", "function p/$", "function p/$\n", []string{"p/$"}, false, "<nil>"},
+		{"implicit empty body with more names", "function f p/$ echo hi\n", "function f p/$ echo hi\n", []string{"f", "p/$", "echo", "hi"}, false, "<nil>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
