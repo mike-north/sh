@@ -144,7 +144,13 @@ func TestZshKeywordFunctionDollarNames(t *testing.T) {
 		{"newline after dollar", "function f p/$\n () { :; }\n", "function f p/$\n() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
 		{"short body", "function p/$ f\n : ok\n", "function p/$ f\n: ok\n", []string{"p/$", "f"}, false, "*syntax.CallExpr"},
 		{"semicolon before brace", "function f p/$;{ :; }\n", "function f p/$ { :; }\n", []string{"f", "p/$"}, false, "*syntax.Block"},
+		{"semicolon before call", "function f p/$; echo hi\n", "function f p/$\necho hi\n", []string{"f", "p/$"}, false, "*syntax.CallExpr"},
+		{"semicolon before declaration", "function f p/$; g () { :; }\n", "function f p/$\ng() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
+		{"another dollar word part", "function f p/$ $name\n", "function f p/$ $name\n", []string{"f"}, false, "*syntax.CallExpr"},
+		{"continued header with literal dollar parts", "function f " + continued + "p/$ a$: () { :; }\n", "function f p/$ a$:() { :; }\n", []string{"f", "p/$", "a$:"}, true, "*syntax.Block"},
+		{"adjacent redirect", "function f p/$> /dev/null { :; }\n", "function f p/$ { :; } >/dev/null\n", []string{"f", "p/$"}, false, "*syntax.Block"},
 		{"implicit empty body", "function p/$", "function p/$\n", []string{"p/$"}, false, "<nil>"},
+		{"implicit empty body with parentheses", "function p/$ ()\n", "function p/$ ()\n", []string{"p/$"}, true, "<nil>"},
 		{"implicit empty body with more names", "function f p/$ echo hi\n", "function f p/$ echo hi\n", []string{"f", "p/$", "echo", "hi"}, false, "<nil>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,12 +184,31 @@ func TestZshKeywordFunctionDollarNames(t *testing.T) {
 				qt.Check(t, qt.Equals(body.Name.Value, "p/$"))
 				qt.Check(t, qt.IsTrue(body.Parens))
 			}
+			if decl.Body.Cmd == nil {
+				qt.Check(t, qt.Equals(decl.Body.Pos().Offset(), uint(len(strings.TrimSuffix(tc.source, "\n")))))
+				qt.Check(t, qt.Equals(decl.Body.Pos(), decl.End()))
+			}
 			printed := formatContinuation(t, lang, file)
 			qt.Check(t, qt.Equals(printed, tc.want))
 			reparsed := parseContinuation(t, lang, printed)
 			qt.Check(t, qt.Equals(formatContinuation(t, lang, reparsed), printed))
 		})
 	}
+}
+
+func TestZshKeywordFunctionEmptyBeforeOperator(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	const source = "function f p/$&& true\n"
+	file := parseContinuation(t, lang, source)
+	operator := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	qt.Check(t, qt.Equals(operator.Op, syntax.AndStmt))
+	decl := operator.X.Cmd.(*syntax.FuncDecl)
+	qt.Check(t, qt.IsNil(decl.Body.Cmd))
+	qt.Check(t, qt.Equals(decl.End(), operator.OpPos))
+	printed := formatContinuation(t, lang, file)
+	qt.Check(t, qt.Equals(printed, "function f p/$ && true\n"))
+	qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 }
 
 func TestDollarContinuationPositionsAndFormatting(t *testing.T) {

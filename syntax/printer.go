@@ -1719,7 +1719,10 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			p.writeLitWithEscapes(name.Value, escapes)
 			p.wantSpace = spaceRequired
 			lastName = name
-			dollarName = dollarName || strings.HasSuffix(name.Value, "$")
+			if prefix, ok := strings.CutSuffix(name.Value, "$"); ok {
+				backslashes := len(prefix) - len(strings.TrimRight(prefix, `\`))
+				dollarName = dollarName || backslashes%2 == 0
+			}
 		}
 		if !cmd.RsrvWord || cmd.Parens {
 			if lastName != nil && (strings.HasSuffix(lastName.Value, "$") || lastName.Value == "=") {
@@ -1748,9 +1751,8 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		bodyContinuesHeader := keywordWithoutParens && nestedFunc && cmd.Body.Pos().Line() == headerLine
 		// Keep words and () from a short Zsh body out of the header.
 		block, blockBody := cmd.Body.Cmd.(*Block)
-		bodyNeedsNewline := keywordWithoutParens && (bodyOnLaterLine &&
-			(nestedFunc && !nested.RsrvWord || dollarName && (!blockBody || !p.minify && len(bodyComments) > 0)) ||
-			dollarName && blockBody && p.minify && len(block.Stmts) == 0)
+		bodyNeedsNewline := keywordWithoutParens && (bodyOnLaterLine && nestedFunc && !nested.RsrvWord ||
+			dollarName && (!blockBody || !p.minify && len(bodyComments) > 0 || p.minify && len(block.Stmts) == 0))
 		if bodyNeedsNewline {
 			p.advanceLine(headerLine)
 			p.comments(bodyComments...)

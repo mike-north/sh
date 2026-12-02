@@ -899,6 +899,8 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 		{"keyword continued header", "function f \\\np/$ () { :; }\n", "function f p/$ () { :; }\n"},
 		{"keyword split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n"},
 		{"keyword split after dollar", "function f p/$\n() { :; }\n", ""},
+		{"keyword semicolon before call", "function f p/$; echo hi\n", "function f p/$\necho hi\n"},
+		{"keyword semicolon before declaration", "function f p/$; g() { :; }\n", "function f p/$\ng() { :; }\n"},
 		{"single equals name", "= () { :; }\n", ""},
 		{"multi-name equals", "f = () { :; }\n", ""},
 		{"keyword equals name", "function f = () { :; }\n", ""},
