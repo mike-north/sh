@@ -6,10 +6,12 @@ package internal
 import "strings"
 
 // HeredocInfo preserves parser information used by the printer and runner.
-type HeredocInfo struct {
-	Partial bool // the source ended the body without a closing word
-	Zsh     bool // the ANSI-C delimiter uses Zsh quote removal
-}
+type HeredocInfo uint8
+
+const (
+	HeredocPartial HeredocInfo = 1 << iota // the source ended the body without a closing word
+	HeredocZsh                             // the ANSI-C delimiter uses Zsh quote removal
+)
 
 // RedirectHeredocInfo lets typed JSON preserve parser information without
 // exposing a public field on syntax.Redirect.

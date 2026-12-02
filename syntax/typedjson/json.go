@@ -93,10 +93,10 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 		}
 		if redirect, ok := reflect.TypeAssert[*syntax.Redirect](val.Addr()); ok {
 			info := internal.RedirectHeredocInfo(redirect)
-			if info.Partial {
+			if *info&internal.HeredocPartial != 0 {
 				fields = append(fields, reflect.StructField{Name: "HdocPartial", Type: reflect.TypeFor[bool]()})
 			}
-			if info.Zsh {
+			if *info&internal.HeredocZsh != 0 {
 				fields = append(fields, reflect.StructField{Name: "HdocZsh", Type: reflect.TypeFor[bool]()})
 			}
 		}
@@ -396,10 +396,14 @@ func decodeValue(val reflect.Value, enc any) error {
 					return fmt.Errorf("cannot decode %s for %s", name, val.Type())
 				}
 				info := internal.RedirectHeredocInfo(redirect)
-				if name == "HdocPartial" {
-					info.Partial = enabled
+				flag := internal.HeredocPartial
+				if name == "HdocZsh" {
+					flag = internal.HeredocZsh
+				}
+				if enabled {
+					*info |= flag
 				} else {
-					info.Zsh = enabled
+					*info &^= flag
 				}
 				continue
 			}

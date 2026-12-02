@@ -528,10 +528,10 @@ func partialHeredoc(r *Redirect, quoted bool, stop []byte) bool {
 		return false
 	}
 	if r.Hdoc == nil || len(r.Hdoc.Parts) == 0 {
-		return r.hdocInfo.Partial
+		return r.hdocInfo&internal.HeredocPartial != 0
 	}
 	_, literal := r.Hdoc.Parts[0].(*Lit)
-	return len(r.Hdoc.Parts) == 1 && literal && (r.hdocInfo.Partial || !savedHeredocCloser(r, stop))
+	return len(r.Hdoc.Parts) == 1 && literal && (r.hdocInfo&internal.HeredocPartial != 0 || !savedHeredocCloser(r, stop))
 }
 
 func (p *Printer) heredocWord(r *Redirect) error {
@@ -583,7 +583,7 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	}
 	lang := p.lang
 	if lang == LangAuto {
-		if r.hdocInfo.Zsh || strings.ContainsRune(text, '\x00') {
+		if r.hdocInfo&internal.HeredocZsh != 0 || strings.ContainsRune(text, '\x00') {
 			lang = LangZsh
 		} else {
 			lang = heredocVariant(r.Word)
@@ -608,7 +608,7 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	p.writeLit(text)
 	p.wantSpace = spaceRequired
 	legacyStop := stop
-	if quoted && !r.ClosePos.IsValid() && !r.hdocInfo.Partial {
+	if quoted && !r.ClosePos.IsValid() && r.hdocInfo&internal.HeredocPartial == 0 {
 		legacyStop = legacyHeredocDelimiter(r.Word)
 	}
 	partial := partialHeredoc(r, quoted, legacyStop)
@@ -803,7 +803,8 @@ func hdocNeedsNewline(r *Redirect) bool {
 		return false
 	}
 	lit, ok := r.Hdoc.Parts[len(r.Hdoc.Parts)-1].(*Lit)
-	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, r.Op == DashHdoc && !r.hdocInfo.Partial, lit.Pos().Offset(), lit.End().Offset())
+	legacyTabs := r.Op == DashHdoc && r.hdocInfo&internal.HeredocPartial == 0
+	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, legacyTabs, lit.Pos().Offset(), lit.End().Offset())
 }
 
 // newline prints between zero and two newlines.

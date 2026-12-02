@@ -1015,14 +1015,16 @@ func (p *Parser) doHeredocs() {
 				for _, part := range r.Word.Parts {
 					if sq, ok := part.(*SglQuoted); ok && sq.Dollar {
 						bashStop, _, _, _ := decodeHeredocDelimiter(r, LangBash)
-						r.hdocInfo.Zsh = !bytes.Equal(stop, bashStop)
+						if !bytes.Equal(stop, bashStop) {
+							r.hdocInfo |= internal.HeredocZsh
+						}
 						break
 					}
 				}
 			}
 			allowEOF := nonASCIIUnicode ||
 				p.lang == LangMirBSDKorn && len(stop) == 0 && len(legacy) != 0 ||
-				r.hdocInfo.Zsh && bytes.IndexByte(stop, 0) < 0
+				r.hdocInfo&internal.HeredocZsh != 0 && bytes.IndexByte(stop, 0) < 0
 			if bytes.Equal(stop, legacy) || p.lang == LangMirBSDKorn {
 				legacy = nil
 			}
@@ -1036,7 +1038,7 @@ func (p *Parser) doHeredocs() {
 			// The formatter regenerates these bytes from the delimiter.
 			p.keptCRs += uint64(bytes.Count(stop, []byte{'\r'}))
 		} else if allowUnclosed {
-			r.hdocInfo.Partial = true
+			r.hdocInfo |= internal.HeredocPartial
 		} else {
 			p.rejectDiscardedCR()
 			if p.err == nil {
