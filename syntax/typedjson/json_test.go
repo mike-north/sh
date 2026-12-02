@@ -289,6 +289,7 @@ func TestHeredocSavedTrees(t *testing.T) {
 		{"old-01", "cat <<'\x01'\nbody\n\x01\n"},
 		{"old-7f", "cat <<'\x7f'\nbody\n\x7f\n"},
 		{"base-bash-eof", "cat <<'EOF'\nEOF\r\nlast"},
+		{"base-posix-nul-eof", "cat <<'EOF'\nEOF\r\nlast\nEOF\n"},
 		{"base-legacy-dollar", "cat <<\"\\$\"\nbody\n\\$\n$\nprintf \"after\\n\"\n"},
 		{"base-legacy-question", "cat <<$'\\?'\nbody\n\\?\n?\nprintf 'after\\n'\n"},
 	} {

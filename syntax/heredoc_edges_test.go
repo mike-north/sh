@@ -241,3 +241,23 @@ func TestNestedPartialBackquoteHeredoc(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedPartialBackquoteOnItsOwnLine(t *testing.T) {
+	t.Parallel()
+	const source = "cat <<-OUT\n`cat <<'EOF'\nEOF\r\nlastEOF\n`\nOUT\n"
+	const want = "cat <<-OUT\n\t`cat <<'EOF'\nEOF\r\nlastEOF\n\t`\nOUT\n"
+	f, err := NewParser(Variant(LangPOSIX)).Parse(strings.NewReader(source), "")
+	qt.Assert(t, qt.IsNil(err))
+	var out strings.Builder
+	qt.Assert(t, qt.IsNil(NewPrinter(printerVariant(LangPOSIX)).Print(&out, f)))
+	qt.Check(t, qt.Equals(out.String(), want))
+}
+
+func TestZshControlQuoteHeredoc(t *testing.T) {
+	t.Parallel()
+	const source = "cat <<$'\\c@'\nbody\n\x00\nprintf AFTER\n"
+	f, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(len(f.Stmts), 2))
+	qt.Check(t, qt.IsTrue(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
+}
