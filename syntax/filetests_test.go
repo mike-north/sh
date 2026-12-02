@@ -1850,7 +1850,7 @@ var fileTests = []fileTestCase{
 		}),
 	),
 	fileTest(
-		[]string{"foo <<EOF\r\nbar\r\nEOF\r\n"},
+		[]string{"foo <<EOF\r\nbar\r\nEOF\r", "foo <<EOF\r\nbar\r\nEOF\r\n"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
@@ -2325,7 +2325,7 @@ var fileTests = []fileTestCase{
 		}),
 	),
 	fileTest(
-		[]string{"foo <<'EOF'\r\nbar\\\r\nEOF\r\n"},
+		[]string{"foo <<'EOF'\r\nbar\\\r\nEOF\r", "foo <<'EOF'\r\nbar\\\r\nEOF\r\n"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
@@ -2345,7 +2345,7 @@ var fileTests = []fileTestCase{
 		}),
 	),
 	fileTest(
-		[]string{"foo <<-EOF\r\n\tbar\r\nEOF\r\n"},
+		[]string{"foo <<-EOF\r\n\tbar\r\nEOF\r", "foo <<-EOF\r\n\tbar\r\nEOF\r\n"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
