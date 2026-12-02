@@ -7,10 +7,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "cd051d4bd3ecf085008b614dbaa612320a56a4a1d7df2dce6b76875b7d06662a",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#\\\n$((1 + 1))}\"\n",
-    "ReparseError": "<standard input>:2:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "5a0b9be82752805611646aa9ad3acbfe2e008a4d65a2db75728929c28a6fc565",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#$((\\\n1 + 1))}\"\n"
   },
   {
     "Name": "round10-wildcard",
@@ -20,10 +18,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "933f98bcdc90b4a11872ad9701632756c2207bb1adf076df1f73550e891bf39b",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#\\\n*+A}\"\n",
-    "ReparseError": "<standard input>:2:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "54a6276511519cf39806c4df4d83ceba222802a5a8151086c877fe10752bfcc1",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#*+\\\nA}\"\n"
   },
   {
     "Name": "round7-length",
@@ -33,10 +29,8 @@
       "Out": "<3>\n",
       "Stderr": ""
     },
-    "SHA256": "30d99f6a91eb39871540e9ba88d95eec10734dab3986ebb02bde0ed45fe2ad80",
-    "Printed": "x=abc\nprintf '<%s>\\n' \"${#\\\nx}\"\n",
-    "ReparseError": "<standard input>:2:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "59060532442d7888aceecde0867d18b1582241440fa29186345fa5f0fa24d258",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${#x}\"\n"
   },
   {
     "Name": "round7-parameter-name",
@@ -46,7 +40,7 @@
       "Out": "<ok>\n",
       "Stderr": ""
     },
-    "SHA256": "b11c4a66aaafc67fb0f269398efc353e1957105098dbd0c1b347893b8ae0c34b",
+    "SHA256": "c9e8caf13ee46530c793752a65ab8301e9b7308957f771cb195a2af0cd5d96fe",
     "Printed": "x=ok\nprintf '<%s>\\n' \"${x}\"\n"
   },
   {
@@ -57,7 +51,7 @@
       "Out": "<ok>\n",
       "Stderr": ""
     },
-    "SHA256": "fd80c2c9c7a3ef075b8ac1a31c9376aa1e3784c714ede15bbb480b9f83d557ef",
+    "SHA256": "6add324ceb897acfdd7fd6c5946830d7601193e1e307e6d57e2052ced65a3b7a",
     "Printed": "x=ok\nprintf '<%s>\\n' \"${x:\\\n0:2}\"\n"
   },
   {
@@ -68,10 +62,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "d4fe9a86fa4c0d9253bdfd64bdb19c5e59a98c06f851a83def9596c36548f08e",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n",
-    "ReparseError": "<standard input>:2:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "7aa77eab34132263dc52a285a4e450eef8061b5a06164dbfa397ed124d314288",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "round9-minus",
@@ -81,10 +73,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "d83f01fce254adaab712b2524e48ba54d208e0943d87a6c8af825e1d13b1eecd",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\n-A}\"\n",
-    "ReparseError": "<standard input>:2:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "f203c884069f129df5ad2f05d70a5f1c131ec47be29db3bc48844f9cb20ab8ff",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\n-A}\"\n"
   },
   {
     "Name": "round9-question",
@@ -94,10 +84,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "aa485a483560d945740d66239c578cdc70d7ddaaa5e99a6cc7da2eab9ac95536",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\n?failed}\"\n",
-    "ReparseError": "<standard input>:2:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "231273c5a2403a170d9bdd2288fc90d91735c1be76f0db72b1d9fa50d7198053",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\n?failed}\"\n"
   },
   {
     "Name": "round9-triple-hash",
@@ -107,10 +95,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "f5b0d913f3f8febe66a9c52681d915ba6681ca3995189c7a96c54d4b84caea41",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\n#X}\"\n",
-    "ReparseError": "<standard input>:2:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "c1d54e9deb14d1c8478aef48e8ec9a4f73b115e4649e86f7966d2d21287b77f5",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${###\\\nX}\"\n"
   },
   {
     "Name": "leading-named-default",
@@ -120,7 +106,7 @@
       "Out": "<ok>\n",
       "Stderr": ""
     },
-    "SHA256": "2dac7f8d09e4365c62471ca29f42bcbf0523af91440129bdcc74b2e44f133760",
+    "SHA256": "95d1f614970b60e16e46bdf25f3fccf797e4219c7ee77b29466365e8803125d4",
     "Printed": "unset x\nprintf '<%s>\\n' \"${x:-\\\nok}\"\n"
   },
   {
@@ -131,7 +117,7 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "5f375b6cab23fc7aa4d2c5fd6c864963e94fffea90fccffbaa03056426b72ea8",
+    "SHA256": "6784168333876f8bdecb476ce6fa6ac55a226a97327a247fea99ba133275e6e4",
     "Printed": "x=abc\nprintf '<%s>\\n' \"${x#\\\n#X}\"\n"
   },
   {
@@ -142,10 +128,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "a9fbcddbf41abcd01e696b5e3917e042eee3947721c08c2256735e7e09074a2b",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#\\\n#X}\"\n",
-    "ReparseError": "<standard input>:2:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "87e6000c07360273d4dd81cf5c84fbd24b05268fdf6a033b501085f2f3f0de83",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "hash-compact-#-operand-X",
@@ -166,10 +150,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "SHA256": "6cc151f1b9abc096291036a068d302f5f9666edd4499f6a8708979f0b0a0a06a",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#\\\nX}\"\n",
-    "ReparseError": "<standard input>:3:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "7312613873484fa537f2181f2913473804232527f9ce8cf56078149965fc4d64",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#X}\"\n"
   },
   {
     "Name": "hash-compact-#-operand--A",
@@ -179,8 +161,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "b83a54670d7f74087b8184c5203b19356a76b029f70cd6b621b77f3c9ebfa488",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#-A}\"\n"
+    "Error": "<standard input>:1:43: `-` cannot be followed by a word"
   },
   {
     "Name": "hash-continued-#-operand--A",
@@ -190,10 +171,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "7368c3bb6d19215ed93fd60d6cd20502a809e469aa3e9f2ee8e3780ae39f70ff",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#\\\n-A}\"\n",
-    "ReparseError": "<standard input>:3:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "Error": "<standard input>:2:3: `-` cannot be followed by a word"
   },
   {
     "Name": "hash-compact-#-operand-?failed",
@@ -203,8 +181,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "458791478e24a09e5e9079ec596e9e23897c5a4fec6ff064bbe8c874495375b1",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#?failed}\"\n"
+    "Error": "<standard input>:1:43: `?` cannot be followed by a word"
   },
   {
     "Name": "hash-continued-#-operand-?failed",
@@ -214,10 +191,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "28294437c20221e57cf5d2e567dbbb84216cd77d870c28c9bbc6c9cbd98fcd1b",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#\\\n?failed}\"\n",
-    "ReparseError": "<standard input>:3:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "Error": "<standard input>:2:3: `?` cannot be followed by a word"
   },
   {
     "Name": "hash-compact-#-operand-#X",
@@ -227,7 +201,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "4ae7bebccdcfd3db6c39ca49a2d46e400b2f8f2205765e84b0f018d31606ac76",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##X}\"\n"
   },
   {
     "Name": "hash-continued-#-operand-#X",
@@ -237,10 +212,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "8a4604c48fac7ccb4294fcf3ed8a73ef47e9d7c757847bd0b7b6ad9daa221c7d",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "d170965a9cc12f6459a93af4ebbdf564e73681e14f95034413cfb74fe7e9b600",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "hash-compact-#-operand-",
@@ -261,7 +234,7 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "ae8cc3d979b6f3d5a7e78ae9f9a82609994b9a5b13f8dfc87563643d8f91c5ed",
+    "SHA256": "d8797972285a9932341023d5e297ab492ebd0f8e9c8ff3a030cf1625633eecc8",
     "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#}\"\n"
   },
   {
@@ -283,10 +256,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "446bab7ab353b1a9fbe436259b14cdf1b275441ca4ed7193c60d15e04a38d00f",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#\\\n2}\"\n",
-    "ReparseError": "<standard input>:3:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "f30a7017feb8fed63300f871cda01c4c96888ac97a0463261a6134fbfd00ff7c",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${#2}\"\n"
   },
   {
     "Name": "hash-compact-##-operand-X",
@@ -296,7 +267,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "4ae7bebccdcfd3db6c39ca49a2d46e400b2f8f2205765e84b0f018d31606ac76",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##X}\"\n"
   },
   {
     "Name": "hash-continued-##-operand-X",
@@ -306,10 +278,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "8a4604c48fac7ccb4294fcf3ed8a73ef47e9d7c757847bd0b7b6ad9daa221c7d",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "d170965a9cc12f6459a93af4ebbdf564e73681e14f95034413cfb74fe7e9b600",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "hash-compact-##-operand--A",
@@ -319,7 +289,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "422daeffd184bd6b3e5b32063faa18824b1517302a492335413561afa50e82bc",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##-A}\"\n"
   },
   {
     "Name": "hash-continued-##-operand--A",
@@ -329,10 +300,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "2dfe5a3263a52b3e84e8646a36226d9e2651d41e47c04be335d5b69d7100006c",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n-A}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "7e999d1053ab3d76cf4748fe8a052b5822679ec583c91c439ed6949d13123b99",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n-A}\"\n"
   },
   {
     "Name": "hash-compact-##-operand-?failed",
@@ -342,7 +311,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "f410234c7eb96963e542161bd8e7d7fb24dc4320bdc4828c3ab9d757157120b2",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##?failed}\"\n"
   },
   {
     "Name": "hash-continued-##-operand-?failed",
@@ -352,10 +322,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "103399204a4ffb7c1625433fd5f6989b5c675713d0c2a1c506698502e39d2fbf",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n?failed}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "fc9e9d2b201baac64107d09634957a71b48fbe13531aa5f347d045e0b4cd8cab",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n?failed}\"\n"
   },
   {
     "Name": "hash-compact-##-operand-#X",
@@ -365,7 +333,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "013aee7b022d35bdc8c09cd05f3655289223438c8c50272bef5789204a0d8f4b",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###X}\"\n"
   },
   {
     "Name": "hash-continued-##-operand-#X",
@@ -375,10 +344,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "6c36e614c1f08ae07ba40d5089ced738a893ffe4242caf46d387485144a1e288",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n#X}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "9f4c66c7665a60362bcb72e5e8b5248ed86c49617e7d0d1107b6b144708c0036",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###\\\nX}\"\n"
   },
   {
     "Name": "hash-compact-##-operand-",
@@ -399,7 +366,7 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "648bbd0846eea511f0dbd1d977f4f1dbbafff7a711e31df609edef2088e3fd0b",
+    "SHA256": "473285f2b4ab535f1b99301c31d41974a47719062d25d33bfc13d63aef0ca10f",
     "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##}\"\n"
   },
   {
@@ -410,7 +377,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "a5d0acfd38658b8adad502243fcfb33b834e4f41b77936de176f7a06197f360c",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##2}\"\n"
   },
   {
     "Name": "hash-continued-##-operand-2",
@@ -420,10 +388,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "9b686fc94f2bba92eca04d30fb00142cfe5b55d8f0fda64a10502ae28c226655",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n2}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "9de4c0f9903b6f36344d07f6a2bdc65ad0ddd164206096c6330183cd28436816",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n2}\"\n"
   },
   {
     "Name": "hash-compact-###-operand-X",
@@ -433,7 +399,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "013aee7b022d35bdc8c09cd05f3655289223438c8c50272bef5789204a0d8f4b",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###X}\"\n"
   },
   {
     "Name": "hash-continued-###-operand-X",
@@ -443,10 +410,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "6c36e614c1f08ae07ba40d5089ced738a893ffe4242caf46d387485144a1e288",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n#X}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "9f4c66c7665a60362bcb72e5e8b5248ed86c49617e7d0d1107b6b144708c0036",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###\\\nX}\"\n"
   },
   {
     "Name": "hash-compact-###-operand--A",
@@ -456,7 +421,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "048ed011350dc66c196525d0168b7c58c8a7312d758c3c2bd5711350e7ab94e5",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###-A}\"\n"
   },
   {
     "Name": "hash-continued-###-operand--A",
@@ -466,10 +432,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "56f3b3e5cf4803a2784caf23776c68e1f4070aacf474d413785313b63d9c0990",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n#-A}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "5b6cc70f39d95b03cd75ba2a599f113611c5d6b79570657a95db2b549ef8781a",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###\\\n-A}\"\n"
   },
   {
     "Name": "hash-compact-###-operand-?failed",
@@ -479,7 +443,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "613a6321b53c4241e928458bda708467688cd219405a2050a6cbceffe2b7646d",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###?failed}\"\n"
   },
   {
     "Name": "hash-continued-###-operand-?failed",
@@ -489,10 +454,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "7db15567bbde7cb89da8126c57d421bcbd7970f3a4e6aad85bb49fd13cfa342c",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n#?failed}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "0dfb0ac501ea0030e9b468ee4b2530d44036853bad3a16caa37c8d0cf7bd4b7d",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###\\\n?failed}\"\n"
   },
   {
     "Name": "hash-compact-###-operand-#X",
@@ -502,7 +465,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "98fc81bb70305ccac98c2e1efe383ebd167b7d93963985a0e2152a8837a82717",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${####X}\"\n"
   },
   {
     "Name": "hash-continued-###-operand-#X",
@@ -512,10 +476,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "a8050ad7b360dd9b1db3d25cc5e3f619e0b58ae7d8bd724962e50e68692bf297",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n##X}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "f83b1b518b49dc5ec39c0ed07540602319206687cd8a5b0ef6e248f6658549d3",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###\\\n#X}\"\n"
   },
   {
     "Name": "hash-compact-###-operand-",
@@ -525,7 +487,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "50358e0be4c0d49ca6f27f6497ceb8e3bc87ebd346c9a137b9d615b11c2cc971",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###}\"\n"
   },
   {
     "Name": "hash-continued-###-operand-",
@@ -535,10 +498,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "5aefd1f2ceaabba501f36f9ab9c3a0a6f3333ce5059427a5c4ff6a08ec877c01",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n#}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "91690320a45ab64ebd60490944db4348d2d933eb2a3adc49ebb9f60698a3eb41",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###}\"\n"
   },
   {
     "Name": "hash-compact-###-operand-2",
@@ -548,7 +509,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: cannot combine multiple parameter expansion operators"
+    "SHA256": "2dc9031433c1a241bf5db36b1e1aad454038205709016159b14a49fa3fb78ca2",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###2}\"\n"
   },
   {
     "Name": "hash-continued-###-operand-2",
@@ -558,10 +520,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "28e6f0af7e1d06a1f3bacba0dc4b6cc31c7cf72509079c51c627423f3fc37cfd",
-    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${##\\\n#2}\"\n",
-    "ReparseError": "<standard input>:3:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "0fe901f25f6ab7fbc9fcc736d42b43e9bd8861d339d5bfbe94ab540d94ab00c2",
+    "Printed": "unset X\nset -- 1 2\nprintf '<%s>\\n' \"${###\\\n2}\"\n"
   },
   {
     "Name": "round11-leading-percent",
@@ -582,7 +542,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "Error": "<standard input>:2:2: `*` cannot be followed by a word"
   },
   {
     "Name": "round11-bracket-arithmetic",
@@ -592,10 +552,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "1890e4c7e2e0c85007dea2031da367b16553795937bdb277f4abf142792b4f5b",
-    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#\\\n$[1]}\"\n",
-    "ReparseError": "<standard input>:3:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "4298ef535f5c2b444825e853c8b1d421b466063b42f67031d3b98ea43a086f65",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#$[\\\n1]}\"\n"
   },
   {
     "Name": "after-hash-name",
@@ -605,7 +563,8 @@
       "Out": "<3>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "SHA256": "0137cbeee6dc82d15dbcb3a7bc12f52e92a31b0dc361a8beb3ea5341ff9d5fe9",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#x}\"\n"
   },
   {
     "Name": "after-hash-count",
@@ -615,7 +574,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "SHA256": "120eaf167d56d7071da9459ab7eaf79289fa8c296ef9fbafd7a9c363dcef353e",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#}\"\n"
   },
   {
     "Name": "after-hash-special-length",
@@ -625,7 +585,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "SHA256": "b23e80e1e258fea0160c9abf73e70d9f283eb6432346c0f1eab061427188bcf8",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#?}\"\n"
   },
   {
     "Name": "after-hash-default",
@@ -635,7 +596,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "Error": "<standard input>:2:2: `-` cannot be followed by a word"
   },
   {
     "Name": "after-hash-question",
@@ -645,7 +606,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "Error": "<standard input>:3:1: `?` cannot be followed by a word"
   },
   {
     "Name": "after-first-hash",
@@ -655,7 +616,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "SHA256": "1474bfda4f09a9097c71da5b91faa8edbab5ed69a1ae6746d771371c518bcce9",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "after-double-hash",
@@ -665,7 +627,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:41: cannot combine multiple parameter expansion operators"
+    "SHA256": "7b102e33d45d3bd6e4e2fb68f3f3587d2989a9cc85ea7c0f3b4cc99fbcfdc139",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "after-percent",
@@ -708,7 +671,7 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "c0d8f8ecf24ccdffb09c340c00122ab86c6a815310257d42377d2b9b4d7637d0",
+    "SHA256": "01aa6bb93d8ad811f926cfac937ef2a0eac8101655f63de45ca9d3a7a682af62",
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${^x}\"\n"
   },
   {
@@ -719,7 +682,8 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
+    "SHA256": "bf4ea2163c5b5ace534f8b8ac21e3da25b1f3634dff386803c36cd248a4314ea",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "after-double-caret",
@@ -729,25 +693,8 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "3d3954779b1ed716122fedea827e76dc9df530116c4a485df88b4259980013b5",
-    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${^^x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:39: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "3:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "3:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "SHA256": "3d12dab21c80199b6ee59e77390d99dcf5dfd53c5743208d87b3d089836280fe",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "after-first-caret-with-hash",
@@ -757,7 +704,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
+    "Error": "<standard input>:2:4: `-` cannot be followed by a word"
   },
   {
     "Name": "after-flags-name",
@@ -767,7 +714,7 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "b7d2b02c5efad8ece5a209b2d549541b77e7cf24c833863b8813b8fbff8a7b1d",
+    "SHA256": "378a0828f0427bf2ae85ec3049eb13441fa812cecd40b074f491e461260ddeac",
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)x}\"\n"
   },
   {
@@ -778,10 +725,8 @@
       "Out": "<3>\n",
       "Stderr": ""
     },
-    "SHA256": "ce490934be3ddb14f308413eb0d5c26f1a609ac4ca086db552d8c38b07e6c46c",
-    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)#\\\nx}\"\n",
-    "ReparseError": "<standard input>:3:24: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "9f8ae20e8338bf3329f5aedb2184eb816699305498ec431d9a331820d9d6cae8",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)#x}\"\n"
   },
   {
     "Name": "after-flags-percent",
@@ -802,10 +747,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "783b4460ed9c4eb832020e7067285d676b8e7c461fd2014f05cef2ad88b88def",
-    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)##\\\nX}\"\n",
-    "ReparseError": "<standard input>:3:25: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "e0095e9cce947a95e795d351aadfaf69f988d2a0952e690398a3aaade1149ba9",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)##\\\nX}\"\n"
   },
   {
     "Name": "after-flags-before-slice",
@@ -815,7 +758,7 @@
       "Out": "<ab>\n",
       "Stderr": ""
     },
-    "SHA256": "4dffa47f3e3b01f20405a40e571c3b75f4af2ee650b4c0d9e1895e0a2e0ff5df",
+    "SHA256": "84fc69dcc9220eb97970c4a2100f93350b4723d3f41654bf84eabe79dfc11d86",
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(q)x:\\\n0:2}\"\n"
   },
   {
@@ -837,7 +780,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:41: cannot combine multiple parameter expansion operators"
+    "SHA256": "e90c401aefc62020a8b6cf028cd7833b82d4e10c6b85626010cc69e8cf017978",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${##}\"\n"
   },
   {
     "Name": "after-first-hash-bare",
@@ -847,7 +791,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "SHA256": "fcb79ae1351bd877e0d519851bd926f1c26d8274a5084bf9ecb6dcea7baa6e35",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${##}\"\n"
   },
   {
     "Name": "after-hash-case-operator",
@@ -857,7 +802,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:40: not a valid parameter expansion operator: `�`"
+    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
   },
   {
     "Name": "after-flag-and-hash",
@@ -867,7 +812,8 @@
       "Out": "<3>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:43: not a valid parameter expansion operator: `�`"
+    "SHA256": "cf50715f8fab6f33885eacf4939a3525e78a1208468ec83baa63e015c995eec6",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(u)#x}\"\n"
   },
   {
     "Name": "after-upper-flag",
@@ -877,10 +823,8 @@
       "Out": "<3>\n",
       "Stderr": ""
     },
-    "SHA256": "ec98c09b947fe9e326bc33c480cf90e073be1cc56b64ffd08fab3cb4b9ae71f9",
-    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(u)#\\\nx}\"\n",
-    "ReparseError": "<standard input>:3:24: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "f7bcc2835b40cfe4fec46ea2be69af99fa36a44ad4aa0b23f7c5ffed9ca4b281",
+    "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${(u)#x}\"\n"
   },
   {
     "Name": "comma-in-continued-param",
@@ -890,10 +834,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "de87576b321128f8ebc80a4497a0ce1197dcb0dd15579864c043c17ced543215",
-    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#\\\n$[1,2]}\"\n",
-    "ReparseError": "<standard input>:2:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "4aaf4d57fda04460b0dbe6bf4c583d86bd6759bb546144eb680cf16541453f08",
+    "Printed": "set -- 1 2\nprintf '<%s>\\n' \"${#$[\\\n1, 2]}\"\n"
   },
   {
     "Name": "plus-leading",
@@ -903,8 +845,8 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "0954474e96d86aa090c48e86894dae50899d4eb36a2bbb891d44a6b6d95fc8f5",
-    "Printed": "x=abc\nprintf '<%s>\\n' \"${+\\\nx:-A}\"\n"
+    "SHA256": "b47b4088e87157d4c87d38c9692c2b0628496a71cc7b4d7ac9b9ce3f9e1235bc",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${+x:-\\\nA}\"\n"
   },
   {
     "Name": "named-split-hash",
@@ -936,8 +878,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "8d3b9bd7e152c24bdd487f9dfcf9f91b7111e6f17d6f710b8f033fd7d0612a08",
-    "Printed": "printf '<%s>\\n' \"$[1,2]\"\n",
+    "SHA256": "160be061b49ff0b76d520d370101dcca6f8a4855fead0971d0465f0efd40e8a7",
+    "Printed": "printf '<%s>\\n' \"$[1, 2]\"\n",
     "BracketArithmetic": true
   },
   {
@@ -959,8 +901,8 @@
       "Out": "<2>\n",
       "Stderr": ""
     },
-    "SHA256": "e4fb41ed9b1132f40f6629c9f4ff4d354dcf266c73a7db22e91ded813f10b62b",
-    "Printed": "printf '<%s>\\n' $[1,2]\n",
+    "SHA256": "f9de2c51f457c3c85e2b85b71bbcf5bd47994a5e826b0bde34411589e8ddf43b",
+    "Printed": "printf '<%s>\\n' $[\\\n1, 2]\n",
     "BracketArithmetic": true
   },
   {
@@ -971,8 +913,8 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "3b3c70a79a1efadefd63e48e3ac6653599e7e55488de56d34a77204ec4acbeb2",
-    "Printed": "x=abc\nprintf '<%s>\\n' \"${+\\\nx:-A}\"\n"
+    "SHA256": "eb1cb17987c9b0faab3e9f0550c20673c02601a1cac5ea4e703f1afedc34ae5f",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${+x:-\\\nA}\"\n"
   },
   {
     "Name": "named-default-split-operator",
@@ -1082,20 +1024,8 @@
       "Out": "<ab>\n",
       "Stderr": ""
     },
-    "SHA256": "89525cad817b7a9e8483e1bbf296b04afe15b85b84449b60a457cef3300d4a30",
-    "Printed": "x=ab\nprintf '<%s>\\n' \"${==\\\nx}\"\n",
-    "StreamByPass": {
-      "2": {
-        "Error": "",
-        "SHA256": "48bb2c1c79f5580fc410b6f0f2a9d4e49d14accb130342b93be6c099cb1f8c12",
-        "Printed": "x=ab\nprintf '<%s>\\n' \"${==x}\"\n"
-      },
-      "3": {
-        "Error": "",
-        "SHA256": "921bda3a55e1e016f0fef39a54b2ea28146e3fb147ca25a08c2625dc349728e2",
-        "Printed": "x=ab\nprintf '<%s>\\n' \"${==x}\"\n"
-      }
-    }
+    "SHA256": "85d28a9ccf7b65122cba4fd8d60e0ebf5338a42bda2d42ba6e37df12ef9da07d",
+    "Printed": "x=ab\nprintf '<%s>\\n' \"${==x}\"\n"
   },
   {
     "Name": "continued-tilde-option",
@@ -1105,7 +1035,8 @@
       "Out": "<ab>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+    "SHA256": "0cc5317f97693297932eef7b9ff344d3a5042c580c51f17451ed959766313b75",
+    "Printed": "x=ab\nprintf '<%s>\\n' \"${~~x}\"\n"
   },
   {
     "Name": "continue-after-bang",
@@ -1194,7 +1125,6 @@
     },
     "SHA256": "2faae4907a433481035084df2551e2fb44888f45a6c209ebb89261cadf4685c4",
     "Printed": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\ta*}\"\nfi\n",
-    "UnstableThirdPrint": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\t\t\ta*}\"\nfi\n",
     "ShellByPass": {
       "1": {
         "Exit": 0,
@@ -1211,7 +1141,8 @@
         "Out": "<abcabc>\n",
         "Stderr": ""
       }
-    }
+    },
+    "UnstableThirdPrint": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\t\t\ta*}\"\nfi\n"
   },
   {
     "Name": "continued-named-default-operator",
@@ -1280,7 +1211,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+    "SHA256": "ef342cbc35da466fdb69b89cbb9891b9f52e510f7714fe0101a12a207440e868",
+    "Printed": "printf '<%s>\\n' \"${!-\\\nA}\"\n"
   },
   {
     "Name": "disambiguation-!-A-1",
@@ -1300,7 +1232,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "SHA256": "a2df46e3ce27c6b8d5db2eafd32b9bba518d63825dec6f77f6b5461cc6e890f1",
+    "Printed": "printf '<%s>\\n' \"${!-\\\nA}\"\n"
   },
   {
     "Name": "disambiguation-!-A-3",
@@ -1310,7 +1243,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "SHA256": "aeb8606222dc790d9d17592861a2e20a67b47742410a9fd95e2b0b2b4d25a571",
+    "Printed": "printf '<%s>\\n' \"${!-A}\"\n"
   },
   {
     "Name": "disambiguation-!-A-compact",
@@ -1320,7 +1254,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "SHA256": "6d737bbec19152a406cd1ce03853068876b9a46e07e10c938329d39ed51261c9",
+    "Printed": "printf '<%s>\\n' \"${!-A}\"\n"
   },
   {
     "Name": "disambiguation-!--0",
@@ -1330,7 +1265,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+    "SHA256": "d547ae820f244f879c53952400b955eef5c6ba69b378193c15e354d576f5843d",
+    "Printed": "printf '<%s>\\n' \"${!-}\"\n"
   },
   {
     "Name": "disambiguation-!--1",
@@ -1350,7 +1286,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "SHA256": "21731e6cd8d055e39d29ec54fc4646013143dd2a527012688898562857b09015",
+    "Printed": "printf '<%s>\\n' \"${!-}\"\n"
   },
   {
     "Name": "disambiguation-!--compact",
@@ -1360,7 +1297,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "SHA256": "2e9bc0cef8ae55999b4f503dd340714ec4bc23ef9e1416e3409c9746548e8a28",
+    "Printed": "printf '<%s>\\n' \"${!-}\"\n"
   },
   {
     "Name": "disambiguation-!foo-0",
@@ -1370,7 +1308,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+    "Error": "<standard input>:2:2: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo-1",
@@ -1390,7 +1328,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo-3",
@@ -1400,7 +1338,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo-4",
@@ -1410,7 +1348,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo-compact",
@@ -1420,7 +1358,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo@-0",
@@ -1430,7 +1368,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+    "Error": "<standard input>:2:2: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo@-1",
@@ -1450,7 +1388,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo@-3",
@@ -1460,7 +1398,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo@-4",
@@ -1470,7 +1408,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo@-5",
@@ -1480,7 +1418,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo@-compact",
@@ -1490,7 +1428,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo*-0",
@@ -1500,7 +1438,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `!`"
+    "Error": "<standard input>:2:2: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo*-1",
@@ -1520,7 +1458,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo*-3",
@@ -1530,7 +1468,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo*-4",
@@ -1540,7 +1478,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo*-5",
@@ -1550,7 +1488,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-!foo*-compact",
@@ -1560,7 +1498,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:18: `${!foo}` is a bash/mksh feature; tried parsing as zsh"
+    "Error": "<standard input>:1:21: `!` cannot be followed by a word"
   },
   {
     "Name": "disambiguation-##X-0",
@@ -1570,10 +1508,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "SHA256": "3956f8b9a21bfb8266f0c26091b604ec1523a34b891217b9b75db53bec1431e3",
-    "Printed": "printf '<%s>\\n' \"${##\\\nX}\"\n",
-    "ReparseError": "<standard input>:1:22: cannot combine multiple parameter expansion operators",
-    "ReparsePass": 2
+    "SHA256": "ef9f9908aaf749626de9c236b4463df2b0b77bdbca517d4ae7504804c5e145b6",
+    "Printed": "printf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "disambiguation-##X-1",
@@ -1583,7 +1519,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+    "SHA256": "47ad2808dbe78b9fa44eaee8141856a9f67c4c942f7876fbe91c75b2908b2265",
+    "Printed": "printf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "disambiguation-##X-2",
@@ -1593,7 +1530,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+    "SHA256": "b90f026787a515788debf8c2e2541819964fa0d0223b3caf0beb450a7cadb0a3",
+    "Printed": "printf '<%s>\\n' \"${##\\\nX}\"\n"
   },
   {
     "Name": "disambiguation-##X-3",
@@ -1603,7 +1541,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+    "SHA256": "fae5be463fbfe7c9b4796e8b0aa9654e9e6f9cdba6a01c6555c5bfc2ae980402",
+    "Printed": "printf '<%s>\\n' \"${##X}\"\n"
   },
   {
     "Name": "disambiguation-##X-compact",
@@ -1613,7 +1552,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+    "SHA256": "926acd57fad2320dfeb2eb495c7d185b986d6544fc39b22d5ba0ca6cd33e6c01",
+    "Printed": "printf '<%s>\\n' \"${##X}\"\n"
   },
   {
     "Name": "disambiguation-##-0",
@@ -1623,7 +1563,7 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "76cc312e1d4a5beef64df4b559d8501c10281a923e705fcf66b011c159f62c7a",
+    "SHA256": "5b324154d116b898c49bf57fb731fdc071a92e7eb0a957b039521e97e3ae4d4b",
     "Printed": "printf '<%s>\\n' \"${##}\"\n"
   },
   {
@@ -1634,7 +1574,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+    "SHA256": "940b15e4e5ce2c31bc40c740d7f882755c974dba5d9bf783c5907a11da705b64",
+    "Printed": "printf '<%s>\\n' \"${##}\"\n"
   },
   {
     "Name": "disambiguation-##-2",
@@ -1644,7 +1585,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:22: cannot combine multiple parameter expansion operators"
+    "SHA256": "148ede107ba29124cc2565d18536e9370f326e1fed779cace687a5237b677f90",
+    "Printed": "printf '<%s>\\n' \"${##}\"\n"
   },
   {
     "Name": "disambiguation-##-compact",
@@ -1687,7 +1629,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+    "SHA256": "fc8eee8c9e619a89c1c26b45aeb8441bdf2aa1259822e720085e6e956e5afbae",
+    "Printed": "printf '<%s>\\n' \"${%foo}\"\n"
   },
   {
     "Name": "disambiguation-%foo-3",
@@ -1697,7 +1640,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+    "SHA256": "b780574ae50230173c4e23454849fde90f35d82cf04429ec8dea570a107be3c2",
+    "Printed": "printf '<%s>\\n' \"${%foo}\"\n"
   },
   {
     "Name": "disambiguation-%foo-4",
@@ -1707,7 +1651,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+    "SHA256": "bd671f886c906f9c6fba585e27238dcf881d0b0a5f7a090caa9dd5f05bbe603e",
+    "Printed": "printf '<%s>\\n' \"${%foo}\"\n"
   },
   {
     "Name": "disambiguation-%foo-compact",
@@ -1717,7 +1662,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:18: `${%foo}` is a mksh feature; tried parsing as zsh"
+    "SHA256": "ac6fd7243aa8462e5539fafb69165ce95b9b0eb60d6c0cfd4a5b120f8b1a386e",
+    "Printed": "printf '<%s>\\n' \"${%foo}\"\n"
   },
   {
     "Name": "disambiguation-+foo-0",
@@ -1727,8 +1673,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "SHA256": "4169062e37121839c1d45307e4e52b53e388fa9197f90c77dee344e6c584fcd0",
-    "Printed": "printf '<%s>\\n' \"${+\\\nfoo}\"\n"
+    "SHA256": "d8811e15aada4db18eecf5a2e5710c10faad2b453ab315ea094c719009862eb9",
+    "Printed": "printf '<%s>\\n' \"${+foo}\"\n"
   },
   {
     "Name": "disambiguation-+foo-1",
@@ -1738,8 +1684,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "SHA256": "41b633beb6f75d6a4cf3d2c09f91405db7c7822395ff66b95ec15838da5ff8a7",
-    "Printed": "printf '<%s>\\n' \"${+\\\nfoo}\"\n"
+    "SHA256": "bfa032570481b1043af03c49bc62fd3cec30bad862221a0e81b7cf547622b38f",
+    "Printed": "printf '<%s>\\n' \"${+foo}\"\n"
   },
   {
     "Name": "disambiguation-+foo-2",
@@ -1793,7 +1739,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `(`"
+    "SHA256": "b08edbbe8e9668051396f1700b8f5d0c688e085e1db311ecae3bab33f56086ad",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
   },
   {
     "Name": "disambiguation-(u)#x-1",
@@ -1825,10 +1772,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "SHA256": "147a6b202808ed17616db43ddecc03386c76ea132534d07e1ac31221fabbdaf9",
-    "Printed": "printf '<%s>\\n' \"${(u)#\\\nx}\"\n",
-    "ReparseError": "<standard input>:1:24: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "SHA256": "d2d5d284e0a64f0fdf631e48245fdcb91e334742c2804a24e43e1acadc65f146",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
   },
   {
     "Name": "disambiguation-(u)#x-4",
@@ -1838,7 +1783,8 @@
       "Out": "<0>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:24: not a valid parameter expansion operator: `�`"
+    "SHA256": "eaa218a4e7f79d85668f3485246e67c21e0051a1ff5b67d23c5ca0c60837c99f",
+    "Printed": "printf '<%s>\\n' \"${(u)#x}\"\n"
   },
   {
     "Name": "disambiguation-(u)#x-5",
@@ -1870,16 +1816,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "a78005cb9328c3e965c645c6f7d7ddd4bbb6c4b1f24fa2ea0a0bf34583636698",
-    "Printed": "printf '<%s>\\n' \"${=\\\n=x}\"\n",
-    "StreamByPass": {
-      "3": {
-        "Error": "",
-        "SHA256": "d21cbfcc2f16431860953044de84c75b976752d72213768741a787f83369f9ad",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      }
-    },
-    "UnstableThirdPrint": "printf '<%s>\\n' \"${==x}\"\n"
+    "SHA256": "d82acbc2f3a9fafac5b7c9b939e7553fc373d345db59179a7859b4eaf523eab6",
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n"
   },
   {
     "Name": "disambiguation-==x-1",
@@ -1889,20 +1827,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "d712838e0dd20f9363e7913ab87aaff3852c87789a92f2fa473e384f3a369e45",
-    "Printed": "printf '<%s>\\n' \"${==\\\nx}\"\n",
-    "StreamByPass": {
-      "2": {
-        "Error": "",
-        "SHA256": "d21cbfcc2f16431860953044de84c75b976752d72213768741a787f83369f9ad",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "3": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      }
-    }
+    "SHA256": "b883d38ab3400ef13131629d21688332f89ffb59c494f283eb8e6a9341da3d07",
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n"
   },
   {
     "Name": "disambiguation-==x-2",
@@ -1912,25 +1838,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "b7a86f974d608bdd0711884e3c1732828048aedcfd28652ebe453e221ccf64b8",
-    "Printed": "printf '<%s>\\n' \"${==x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "",
-        "SHA256": "d21cbfcc2f16431860953044de84c75b976752d72213768741a787f83369f9ad",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "2": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "3": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      }
-    }
+    "SHA256": "867bfa52268b7e93a35054b97a317e6d8ad48fce941c0b715f2bc96db44285a9",
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n"
   },
   {
     "Name": "disambiguation-==x-3",
@@ -1941,24 +1850,7 @@
       "Stderr": ""
     },
     "SHA256": "2d39cc5b62671841ecc7ac04e30bf779377dcca9fe59ea683b9f4172335c55c1",
-    "Printed": "printf '<%s>\\n' \"${==x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "",
-        "SHA256": "4d8f90a767c3016765e3ad394d7fbef4781450b7812cb4cf791721ba4347ebc1",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "2": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "3": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n"
   },
   {
     "Name": "disambiguation-==x-compact",
@@ -1969,24 +1861,7 @@
       "Stderr": ""
     },
     "SHA256": "1cb122acc47f42221630ff8df841d6af8b0c418c43b99ade3e6855be55448382",
-    "Printed": "printf '<%s>\\n' \"${==x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "2": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      },
-      "3": {
-        "Error": "",
-        "SHA256": "771a3fca2fa48f41b77b3fcf682df4e6d171ed7cce36b3e3719e27165b41fa51",
-        "Printed": "printf '<%s>\\n' \"${==x}\"\n"
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${==x}\"\n"
   },
   {
     "Name": "disambiguation-==-0",
@@ -1996,8 +1871,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "c781e3d44edec251d3323a3b4e3cab5937cdb8471cef14398aeb2a5270ff5150",
-    "Printed": "printf '<%s>\\n' \"${=\\\n=}\"\n"
+    "SHA256": "db697681f9976f42bca5f92730d5735dace88f9dc594607020c3b241102c1d0d",
+    "Printed": "printf '<%s>\\n' \"${==}\"\n"
   },
   {
     "Name": "disambiguation-==-1",
@@ -2007,7 +1882,7 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "c70d54714bf1466a74809695051efbb1f3a49d9007f30ef9eb532ca2858b0271",
+    "SHA256": "4bb2b1aeed1b3bbdad4b814700bef884d2159a4df08aa439d8de1c7ee738ced4",
     "Printed": "printf '<%s>\\n' \"${==}\"\n"
   },
   {
@@ -2019,14 +1894,7 @@
       "Stderr": ""
     },
     "SHA256": "3ff6d0fabf2d17900a5007a896f2b8cfd7874be9f796a8315f9e3020bc16043e",
-    "Printed": "printf '<%s>\\n' \"${==}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "",
-        "SHA256": "21d6a0608ed8cd91183f23303bef7d1efe647907eb585fe51ccdb5752227dc39",
-        "Printed": "printf '<%s>\\n' \"${==}\"\n"
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${==}\"\n"
   },
   {
     "Name": "disambiguation-==-compact",
@@ -2036,7 +1904,7 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "e7f509ee31a6d9f418dcb5dd5ac4f3c3a8033759b52d0bd76bd395073c1143a5",
+    "SHA256": "046c19e5d2eedb5ff2717a9b0125239f0fe47f059f84ff2ce0627bd2d7ed0521",
     "Printed": "printf '<%s>\\n' \"${==}\"\n"
   },
   {
@@ -2047,7 +1915,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
+    "SHA256": "cf718dca32b337a67042868030679eb3d11c7e3225f5507f3f34dbef97c16ea7",
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "disambiguation-^^x-1",
@@ -2057,7 +1926,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
+    "SHA256": "7f7ed0b2578c10d6cde962ea452228900fb03459d486b3bdeb28df818aa12ece",
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "disambiguation-^^x-2",
@@ -2067,25 +1937,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "094db215cf48655c2d45f00fd090183043cfd102f52cd4999f56ba9cb602cbba",
-    "Printed": "printf '<%s>\\n' \"${^^x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "SHA256": "3ba18dc2e1772fce68c9e6635699840b120e16311edce9bb17b773b9cf0ee25f",
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "disambiguation-^^x-3",
@@ -2096,24 +1949,7 @@
       "Stderr": ""
     },
     "SHA256": "963e40aa18853d227402bf28a92a29f0eaa4b0fbfef20f105c7b9519a7434e6a",
-    "Printed": "printf '<%s>\\n' \"${^^x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "disambiguation-^^x-compact",
@@ -2124,24 +1960,7 @@
       "Stderr": ""
     },
     "SHA256": "5ae80030918d20f3b71927b54183d7b6c20504b552eb7a88d7bf832c65bca6e9",
-    "Printed": "printf '<%s>\\n' \"${^^x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "1:20: this expansion operator is a bash feature; tried parsing as zsh",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${^^x}\"\n"
   },
   {
     "Name": "disambiguation-~~x-0",
@@ -2151,7 +1970,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+    "SHA256": "c372d36559cdcc3a7a33237b110e22f7cf87cc58e99c94c000ffe5d8b2d529f5",
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n"
   },
   {
     "Name": "disambiguation-~~x-1",
@@ -2161,7 +1981,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+    "SHA256": "15ccff08df3550221853429068107e1e62b23eb34af20a0702f0637d831d210c",
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n"
   },
   {
     "Name": "disambiguation-~~x-2",
@@ -2171,25 +1992,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "SHA256": "90fc350c680c050012d1c9482d5fc756150045f7051e66992108dc44bac29121",
-    "Printed": "printf '<%s>\\n' \"${~~x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "SHA256": "99c8398cdb9a1e4df43b4f790f2aa7db3804df1d7b9793a40792222644824c28",
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n"
   },
   {
     "Name": "disambiguation-~~x-3",
@@ -2200,24 +2004,7 @@
       "Stderr": ""
     },
     "SHA256": "15da1b3e46c28d0d58059f32de63634b5ae5914317a1d2aab1e35762763e7674",
-    "Printed": "printf '<%s>\\n' \"${~~x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n"
   },
   {
     "Name": "disambiguation-~~x-compact",
@@ -2228,24 +2015,7 @@
       "Stderr": ""
     },
     "SHA256": "2f7a8788a21dc3d14eebc893451e77b5f80c5a51bf0352622e149c7c9422857b",
-    "Printed": "printf '<%s>\\n' \"${~~x}\"\n",
-    "StreamByPass": {
-      "1": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "2": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      },
-      "3": {
-        "Error": "1:20: not a valid parameter expansion operator: `~`",
-        "SHA256": "",
-        "Printed": ""
-      }
-    }
+    "Printed": "printf '<%s>\\n' \"${~~x}\"\n"
   },
   {
     "Name": "disambiguation-~-0",
@@ -2255,7 +2025,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:2:1: not a valid parameter expansion operator: `~`"
+    "SHA256": "cceee55e143c1a9c2ca1886a25dbbd387eb2297bfaa8e5681c1f0341d12ed717",
+    "Printed": "printf '<%s>\\n' \"${~}\"\n"
   },
   {
     "Name": "disambiguation-~-1",
@@ -2266,9 +2037,7 @@
       "Stderr": ""
     },
     "SHA256": "b4fcf5940efe9b280e9875efa714806dcb0e26a7126d2615aa044b351ed1a152",
-    "Printed": "printf '<%s>\\n' \"${~}\"\n",
-    "ReparseError": "<standard input>:1:20: not a valid parameter expansion operator: `~`",
-    "ReparsePass": 2
+    "Printed": "printf '<%s>\\n' \"${~}\"\n"
   },
   {
     "Name": "disambiguation-~-compact",
@@ -2278,7 +2047,8 @@
       "Out": "<>\n",
       "Stderr": ""
     },
-    "Error": "<standard input>:1:20: not a valid parameter expansion operator: `~`"
+    "SHA256": "831b3a343b08fd5e8770662046d77586f8e9d718fad4f7d2a2de7f2fa1c42fb4",
+    "Printed": "printf '<%s>\\n' \"${~}\"\n"
   },
   {
     "Name": "disambiguation--,,-0",
@@ -2288,10 +2058,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "c35a7357c5bc983879ffb5aeda097ee176c7aee85a30b220277a364d79660975",
-    "Printed": "printf '<%s>\\n' \"${-\\\n,,}\"\n",
-    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "Error": "<standard input>:2:2: this expansion operator is a bash feature; tried parsing as zsh"
   },
   {
     "Name": "disambiguation--,,-1",
@@ -2341,10 +2108,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "26662cfde693e5a91022ae349627e8768b1525fae24b071edfa66fda4760eea1",
-    "Printed": "printf '<%s>\\n' \"${-\\\n^}\"\n",
-    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "Error": "<standard input>:2:2: this expansion operator is a bash feature; tried parsing as zsh"
   },
   {
     "Name": "disambiguation--^-1",
@@ -2384,10 +2148,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "d2f04cbd08a1375d0387fa1bb31d9b8272967341ca814f7df922c66af34c2a97",
-    "Printed": "printf '<%s>\\n' \"${?\\\n,,}\"\n",
-    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "Error": "<standard input>:2:2: this expansion operator is a bash feature; tried parsing as zsh"
   },
   {
     "Name": "disambiguation-?,,-1",
@@ -2437,10 +2198,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "SHA256": "8889de1f3d78bfe0373058e13424c7137795ab9b6a0610648f39c0e52e464d6b",
-    "Printed": "printf '<%s>\\n' \"${#\\\n,,}\"\n",
-    "ReparseError": "<standard input>:1:21: not a valid parameter expansion operator: `�`",
-    "ReparsePass": 2
+    "Error": "<standard input>:2:2: this expansion operator is a bash feature; tried parsing as zsh"
   },
   {
     "Name": "disambiguation-#,,-1",
@@ -2450,7 +2208,7 @@
       "Out": "",
       "Stderr": "zsh: bad substitution\n"
     },
-    "Error": "<standard input>:1:21: not a valid parameter expansion operator: `�`"
+    "Error": "<standard input>:2:1: this expansion operator is a bash feature; tried parsing as zsh"
   },
   {
     "Name": "disambiguation-#,,-2",

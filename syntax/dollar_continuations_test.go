@@ -3,7 +3,6 @@ package syntax_test
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -62,7 +61,17 @@ func TestDollarBeforeZshParens(t *testing.T) {
 					call := file.Stmts[0].Cmd.(*syntax.CallExpr)
 					part := call.Args[len(call.Args)-1].Parts[0]
 					_, arithmetic := part.(*syntax.ArithmExp)
-					qt.Check(t, qt.IsTrue(arithmetic))
+					wantArithm := lang != syntax.LangZsh || count == 1
+					qt.Assert(t, qt.Equals(arithmetic, wantArithm))
+					if !wantArithm {
+						subst := part.(*syntax.CmdSubst)
+						sub := subst.Stmts[0].Cmd.(*syntax.Subshell)
+						qt.Check(t, qt.Equals(sub.Stmts[0].Cmd.(*syntax.CallExpr).Args[0].Lit(), fixture.body))
+						qt.Check(t, qt.Equals(sub.Lparen.Offset(), uint(strings.Index(src, "((")+1)))
+						printed := formatContinuation(t, lang, file)
+						reparsed := parseContinuation(t, lang, printed)
+						qt.Check(t, qt.Equals(formatContinuation(t, lang, reparsed), printed))
+					}
 					qt.Check(t, qt.Equals(part.Pos().Offset(), uint(len(fixture.prefix))))
 					qt.Check(t, qt.Equals(part.End().Offset(), uint(len(src)-1)))
 				}
@@ -87,9 +96,32 @@ func TestDollarBeforeZshParens(t *testing.T) {
 	}
 	const source = "f p/$" + continued + continued + "()/end\n"
 	file := parseContinuation(t, syntax.LangZsh, source)
-	arg := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1]
-	qt.Check(t, qt.Equals(typeName(arg.Parts[1]), typeName((*syntax.CmdSubst)(nil))))
-	formatContinuation(t, syntax.LangZsh, file)
+	decl := file.Stmts[0].Cmd.(*syntax.FuncDecl)
+	qt.Assert(t, qt.HasLen(decl.Names, 2))
+	qt.Check(t, qt.Equals(decl.Names[0].Value, "f"))
+	qt.Check(t, qt.Equals(decl.Names[1].Value, "p/$"))
+	qt.Check(t, qt.Equals(decl.Names[1].End().Offset(), uint(5)))
+	qt.Check(t, qt.Equals(decl.Body.Cmd.(*syntax.CallExpr).Args[0].Lit(), "/end"))
+	printed := formatContinuation(t, syntax.LangZsh, file)
+	qt.Check(t, qt.Equals(printed, "f p/$ () /end\n"))
+	reparsed := parseContinuation(t, syntax.LangZsh, printed)
+	qt.Check(t, qt.Equals(formatContinuation(t, syntax.LangZsh, reparsed), printed))
+
+	const grouped = "f $" + continued + continued
+	for _, body := range []string{"((:; :))", "((: && :))", "((: </dev/null))", "(((2 > 1)))"} {
+		_, err := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(grouped+body), "")
+		qt.Check(t, qt.ErrorMatches(err, ".*terminates a Zsh parenthesized word"))
+	}
+	for _, body := range []string{"((printf x | cat))", "(printf '%s' \"$(printf x; :)\")"} {
+		file := parseContinuation(t, syntax.LangZsh, grouped+body)
+		printed := formatContinuation(t, syntax.LangZsh, file)
+		qt.Check(t, qt.Equals(formatContinuation(t, syntax.LangZsh, parseContinuation(t, syntax.LangZsh, printed)), printed))
+	}
+
+	// Known divergence. In a Zsh parenthesized word, the closing parenthesis
+	// can terminate the word even when it follows a command comment.
+	_, err := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(grouped+"(printf ok # tail)"), "")
+	qt.Check(t, qt.IsNotNil(err))
 }
 
 func TestDollarContinuationPositionsAndFormatting(t *testing.T) {
@@ -101,15 +133,17 @@ func TestDollarContinuationPositionsAndFormatting(t *testing.T) {
 			quoted := file.Stmts[0].Redirs[0].Word.Parts[0].(*syntax.DblQuoted)
 			dollar := quoted.Parts[0].(*syntax.Lit)
 			qt.Check(t, qt.Equals(dollar.Value, "$"))
-			qt.Check(t, qt.Equals(dollar.End(), syntax.NewPos(9, 1, 9)))
+			qt.Check(t, qt.Equals(dollar.End(), syntax.NewPos(8, 1, 9)))
 			qt.Check(t, qt.Equals(formatContinuation(t, lang, file), hdoc))
 
 			const comment = "echo A # x\\\r \necho B\n"
 			file = parseContinuation(t, lang, comment)
 			qt.Check(t, qt.HasLen(file.Stmts, 2))
 			printed := formatContinuation(t, lang, file)
-			qt.Check(t, qt.IsTrue(strings.HasSuffix(printed, "# x\\\necho B\n")))
-			qt.Check(t, qt.HasLen(parseContinuation(t, lang, printed).Stmts, 1))
+			qt.Check(t, qt.IsTrue(strings.HasSuffix(printed, "# x\\\r \necho B\n")))
+			reparsed := parseContinuation(t, lang, printed)
+			qt.Check(t, qt.HasLen(reparsed.Stmts, 2))
+			qt.Check(t, qt.Equals(formatContinuation(t, lang, reparsed), printed))
 		})
 	}
 }
@@ -119,22 +153,51 @@ func TestContinuedNotEqual(t *testing.T) {
 	for _, lang := range continuationVariants {
 		t.Run(lang.String(), func(t *testing.T) {
 			const source = "echo $((1 !" + continued + "= 2))\n"
-			_, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(source), "")
-			qt.Check(t, qt.ErrorMatches(err, ".*not a valid arithmetic operator:.*"))
+			file := parseContinuation(t, lang, source)
+			part := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1].Parts[0].(*syntax.ArithmExp)
+			expr := part.X.(*syntax.BinaryArithm)
+			qt.Check(t, qt.Equals(expr.Op, syntax.Neq))
+			qt.Check(t, qt.Equals(expr.OpPos.Offset(), uint(strings.IndexByte(source, '!'))))
+			qt.Check(t, qt.Equals(part.End().Offset(), uint(len(source)-1)))
+			printed := formatContinuation(t, lang, file)
+			qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 		})
 	}
 }
 
 func TestZshDollarHashDisambiguation(t *testing.T) {
 	t.Parallel()
-	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-	for _, form := range []string{"##X", "###X", "^^#-A", "^" + continued + "^#-A"} {
-		file, err := parser.Parse(strings.NewReader("echo \"${"+form+"}\"\n"), "")
-		if form == "^^#-A" {
-			qt.Assert(t, qt.IsNil(err))
-			qt.Check(t, qt.IsNil(syntax.NewPrinter().Print(io.Discard, file)))
-		} else {
+	const lang = syntax.LangZsh
+	parser := syntax.NewParser(syntax.Variant(lang))
+	for _, prefix := range []string{"", continued, continued + continued} {
+		for _, form := range []string{"^^#-A", "^" + continued + "^#-A", "#?failed"} {
+			_, err := parser.Parse(strings.NewReader("echo \"${"+prefix+form+"}\"\n"), "")
 			qt.Check(t, qt.IsNotNil(err))
+		}
+		for _, form := range []string{"##", "##X", "###X", "#*+A", "#$((1+1))", "#$[1,2]", "#x", "(u)#x", "%2", "^^x"} {
+			src := "echo \"${" + prefix + form + "}\"\n"
+			file := parseContinuation(t, lang, src)
+			quoted := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1].Parts[0].(*syntax.DblQuoted)
+			param := quoted.Parts[0].(*syntax.ParamExp)
+			switch form {
+			case "##":
+				qt.Check(t, qt.IsTrue(param.Length))
+				qt.Check(t, qt.Equals(param.Param.Value, "#"))
+			case "##X", "###X":
+				qt.Check(t, qt.IsFalse(param.Length))
+				qt.Check(t, qt.Equals(param.Param.Value, "#"))
+				qt.Check(t, qt.Equals(param.Exp.Op.String(), form[1:len(form)-1]))
+				qt.Check(t, qt.Equals(param.Exp.Word.Lit(), "X"))
+			case "#*+A":
+				qt.Check(t, qt.IsTrue(param.Length))
+				qt.Check(t, qt.Equals(param.Param.Value, "*"))
+				qt.Check(t, qt.Equals(param.Exp.Word.Lit(), "A"))
+			case "#$((1+1))", "#$[1,2]":
+				qt.Check(t, qt.IsTrue(param.Length))
+				qt.Check(t, qt.Equals(typeName(param.NestedParam), typeName((*syntax.ArithmExp)(nil))))
+			}
+			printed := formatContinuation(t, lang, file)
+			qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 		}
 	}
 }
