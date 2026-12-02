@@ -4,7 +4,8 @@
 
 - **syntax**
   - Add `ArithmExp.RightEnd` for arithmetic expansion closers split by line continuations - mike-north/sh-ast#125
-  - Join continued arithmetic expansion closers in Bash, Bats, POSIX, and mksh, and continued openers in POSIX mode - mike-north/sh-ast#125
+  - Preserve Zsh function names when formatting declarations and decoding typed JSON - mike-north/sh-ast#135
+  - Join continued arithmetic expansion delimiters and resolve command substitution fallbacks by shell dialect - mike-north/sh-ast#125
 
 ## [3.14.7] - 2026-12-02
 
