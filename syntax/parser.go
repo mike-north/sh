@@ -662,7 +662,9 @@ func (p *Parser) reset() {
 	p.paramExpKeepCR = false
 	p.zshParam = false
 	p.zshGroupStart, p.zshGroup = Pos{}, false
-	p.parens = nil
+	if p.parens != nil {
+		p.releaseParenLookahead()
+	}
 	p.parenScout, p.parenDepth = false, 0
 	p.zshSubQuoted = false
 	p.zshSubscript = false

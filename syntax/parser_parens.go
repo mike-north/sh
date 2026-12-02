@@ -49,6 +49,7 @@ type parenCursor struct {
 
 type parenPart struct {
 	node                WordPart
+	err                 error
 	end                 parenCursor
 	tok                 token
 	pos                 Pos
@@ -85,8 +86,8 @@ func (p *Parser) fillParenLookahead() int {
 	left := len(p.bs) - int(p.bsp)
 	end := int(start) + left
 	if end == len(input.data) && input.active == 0 {
-		p.parens = nil
 		p.readErr = input.err
+		p.releaseParenLookahead()
 		return p.fill()
 	}
 
@@ -108,6 +109,20 @@ func (p *Parser) fillParenLookahead() int {
 		}
 	}
 	return n
+}
+
+func (p *Parser) releaseParenLookahead() {
+	input := p.parens
+	p.parens = nil
+	if len(input.plans) > 4096 {
+		input.plans = nil
+	} else {
+		clear(input.plans)
+	}
+	input.parts, input.err = nil, nil
+	if cap(input.data) > 1<<20 {
+		input.data = nil
+	}
 }
 
 func (p *Parser) parenKey() parenKey {
@@ -135,21 +150,10 @@ func (p *Parser) ambiguousParen() WordPart {
 	input.active++
 	defer func() {
 		input.active--
-		if input.active == 0 {
-			if len(input.plans) > 4096 {
-				input.plans = nil
-			} else {
-				clear(input.plans)
-			}
-			input.parts = nil
-			if p.offs+int64(len(p.bs)) == input.base+int64(len(input.data)) {
-				p.parens = nil
-				p.readErr = input.err
-				p.readEOF = input.err == io.EOF
-				if cap(input.data) > 1<<20 {
-					input.data = nil
-				}
-			}
+		if input.active == 0 && p.offs+int64(len(p.bs)) == input.base+int64(len(input.data)) {
+			p.readErr = input.err
+			p.readEOF = input.err == io.EOF
+			p.releaseParenLookahead()
 		}
 	}()
 
@@ -159,33 +163,49 @@ func (p *Parser) ambiguousParen() WordPart {
 
 func (p *Parser) parseParenPlan(plan parenPlan) WordPart {
 	key := p.parenKey()
-	if part, ok := p.parens.parts[key]; ok && p.err == nil {
-		maxDepth := p.parseDepthLimit
-		if maxDepth == 0 {
-			maxDepth = maxNesting
-		}
-		if p.openNodes+part.peak > maxDepth {
-			open := p.openNodes
-			p.openNodes = maxDepth
-			p.enterNode()
-			p.openNodes = open
+	if part, ok := p.parens.parts[key]; ok && p.err == nil && len(p.accComs) == 0 {
+		if part.err != nil && p.recoverErrorsMax == 0 {
+			p.errPass(part.err)
 			return part.node
 		}
-		p.parenDepth = max(p.parenDepth, p.openNodes+part.peak)
-		readCRs, escapedCR := p.readCRs, p.unquotedEscapedCR
-		part.end.restore(p)
-		p.readCRs = readCRs + part.readCRs
-		p.unquotedEscapedCR = escapedCR || part.unquotedCR
-		p.keptCRs += part.keptCRs
-		if p.unicodeHeredoc == nil {
-			p.unicodeHeredoc = part.unicodeHeredoc
+		if part.err == nil {
+			return p.reuseParenPart(part)
 		}
-		p.crSplitHeredoc = part.splitCR
-		p.tok, p.pos = part.tok, part.pos
-		p.next()
+	}
+	if _, depth := p.err.(ParseDepthError); depth {
+		return &ArithmExp{Left: p.pos}
+	}
+	return p.parseUncachedParenPlan(key, plan)
+}
+
+func (p *Parser) reuseParenPart(part parenPart) WordPart {
+	maxDepth := p.parseDepthLimit
+	if maxDepth == 0 {
+		maxDepth = maxNesting
+	}
+	if p.openNodes+part.peak > maxDepth {
+		open := p.openNodes
+		p.openNodes = maxDepth
+		p.enterNode()
+		p.openNodes = open
 		return part.node
 	}
+	p.parenDepth = max(p.parenDepth, p.openNodes+part.peak)
+	readCRs, escapedCR := p.readCRs, p.unquotedEscapedCR
+	part.end.restore(p)
+	p.readCRs = readCRs + part.readCRs
+	p.unquotedEscapedCR = escapedCR || part.unquotedCR
+	p.keptCRs += part.keptCRs
+	if p.unicodeHeredoc == nil {
+		p.unicodeHeredoc = part.unicodeHeredoc
+	}
+	p.crSplitHeredoc = part.splitCR
+	p.tok, p.pos = part.tok, part.pos
+	p.next()
+	return part.node
+}
 
+func (p *Parser) parseUncachedParenPlan(key parenKey, plan parenPlan) WordPart {
 	oldPeak := p.parenDepth
 	p.parenDepth = p.openNodes
 	readCRs, keptCRs := p.readCRs, p.keptCRs
@@ -216,13 +236,15 @@ func (p *Parser) parseParenPlan(plan parenPlan) WordPart {
 		node, recovered = ar, ar.Right.IsRecovered()
 	}
 	if canSave && len(p.accComs) == 0 && p.err == nil && !recovered {
-		if p.parens.parts == nil {
-			p.parens.parts = make(map[parenKey]parenPart)
-		}
-		p.parens.parts[key] = parenPart{
+		p.saveParenPart(key, parenPart{
 			node: node, end: p.parenCursor(), tok: p.tok, pos: p.pos, peak: p.parenDepth - p.openNodes,
 			readCRs: p.readCRs - readCRs, keptCRs: p.keptCRs - keptCRs,
 			unicodeHeredoc: p.unicodeHeredoc, unquotedCR: p.unquotedEscapedCR, splitCR: p.crSplitHeredoc,
+		})
+	} else if canSave {
+		switch p.err.(type) {
+		case ParseError, LangError:
+			p.saveParenPart(key, parenPart{node: node, err: p.err})
 		}
 	}
 	p.parenDepth = max(p.parenDepth, oldPeak)
@@ -230,6 +252,13 @@ func (p *Parser) parseParenPlan(plan parenPlan) WordPart {
 		p.next()
 	}
 	return node
+}
+
+func (p *Parser) saveParenPart(key parenKey, part parenPart) {
+	if p.parens.parts == nil {
+		p.parens.parts = make(map[parenKey]parenPart)
+	}
+	p.parens.parts[key] = part
 }
 
 func (p *Parser) resolveParen() parenPlan {
@@ -243,7 +272,8 @@ func (p *Parser) resolveParen() parenPlan {
 	// scanned by this probe share the delimiter cache.
 	probe := Parser{
 		src: p.src, parens: p.parens, f: p.f, lang: p.lang, quote: p.quote,
-		openNodes: p.openNodes, parseDepthLimit: p.parseDepthLimit,
+		keepComments: p.keepComments,
+		openNodes:    p.openNodes, parseDepthLimit: p.parseDepthLimit,
 		openBquotes: p.openBquotes, openBquoteDbls: p.openBquoteDbls,
 		paramExpKeepCR: p.paramExpKeepCR, zshParam: p.zshParam,
 		zshSubscript: p.zshSubscript, zshSubQuoted: p.zshSubQuoted,
@@ -317,6 +347,9 @@ func (p *Parser) scanParen(comments, heredoc bool) (result parenScan) {
 		if p.tok != illegalTok {
 			if p.tok == dollDblParen {
 				plan := p.probeParen()
+				if p.err != nil {
+					return result
+				}
 				if !plan.command && plan.right.IsValid() && !plan.invalid && p.err == nil {
 					plan.endAfterParen.restore(p)
 					p.next()

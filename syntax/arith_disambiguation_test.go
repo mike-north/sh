@@ -63,6 +63,21 @@ func TestAmbiguousArithmeticRejections(t *testing.T) {
 	}
 }
 
+func TestNestedFallbackKeepsComments(t *testing.T) {
+	t.Parallel()
+	const src = "echo $(( $((printf 1); printf 2 # kept\n) + 0 ))"
+	for lang := range (langBashLike | LangMirBSDKorn | LangZsh).bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			p := NewParser(Variant(lang), KeepComments(true))
+			f, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
+			qt.Assert(t, qt.IsNil(err))
+			printed, err := strPrint(NewPrinter(printerVariant(lang)), f)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.IsTrue(strings.Contains(printed, "# kept")))
+		})
+	}
+}
+
 func TestPOSIXArithmeticDoesNotFallBack(t *testing.T) {
 	t.Parallel()
 	p := NewParser(Variant(LangPOSIX))
@@ -94,6 +109,7 @@ func BenchmarkNestedArithmeticDisambiguation(b *testing.B) {
 		{"split-closer", "$((", "1", ")\\\n)", LangBash},
 		{"compact-command", "$((a=", "1", "); printf 1)", LangBash},
 		{"split-command", "$(\\\n(a=", "1", "); printf 1)", LangBash},
+		{"mixed-command", "$(( $(printf %s ", "1", ") + 0))", LangBash},
 	} {
 		src := "echo " + strings.Repeat(tc.opener, depth) + tc.inner + strings.Repeat(tc.closer, depth)
 		b.Run(tc.name, func(b *testing.B) {
