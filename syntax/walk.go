@@ -379,18 +379,18 @@ func (p *debugPrinter) print(x reflect.Value) {
 			p.printf("%v:%v", v.Line(), v.Col())
 			return
 		}
-		t := x.Type()
-		p.printf("%s {", t)
+		p.printf("%s {", x.Type())
 		p.level++
-		p.newline()
-		for i := range t.NumField() {
-			p.printf("%s: ", t.Field(i).Name)
-			p.print(x.Field(i))
-			if i == x.NumField()-1 {
-				p.level--
+		for field, value := range x.Fields() {
+			if !field.IsExported() {
+				continue
 			}
 			p.newline()
+			p.printf("%s: ", field.Name)
+			p.print(value)
 		}
+		p.level--
+		p.newline()
 		p.printf("}")
 	default:
 		if s, ok := reflect.TypeAssert[fmt.Stringer](x); ok && !x.IsZero() {

@@ -297,3 +297,12 @@ func TestZshControlQuoteHeredoc(t *testing.T) {
 		})
 	}
 }
+
+func TestDebugPrintHeredocRedirect(t *testing.T) {
+	t.Parallel()
+	f, err := NewParser().Parse(strings.NewReader("cat <<EOF\nbody\nEOF\n"), "")
+	qt.Assert(t, qt.IsNil(err))
+	var out strings.Builder
+	qt.Assert(t, qt.IsNil(DebugPrint(&out, f)))
+	qt.Check(t, qt.IsTrue(strings.Contains(out.String(), "CloseEnd: 3:4")))
+}
