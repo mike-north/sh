@@ -218,3 +218,21 @@ func TestZshLiteralNULHeredocDelimiter(t *testing.T) {
 		})
 	}
 }
+
+func TestNestedPartialBackquoteHeredoc(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"<<", "<<-"} {
+		for lang := range (LangBash | LangPOSIX | LangZsh).bits() {
+			t.Run(op+"/"+lang.String(), func(t *testing.T) {
+				t.Parallel()
+				source := "cat <<-OUT\n`wc -c " + op + "'EOF'\nEOF\r\nlast`\nOUT\n"
+				want := "cat <<-OUT\n\t`wc -c " + op + "'EOF'\nEOF\r\nlast\t`\nOUT\n"
+				f, err := NewParser(Variant(lang)).Parse(strings.NewReader(source), "")
+				qt.Assert(t, qt.IsNil(err))
+				var out strings.Builder
+				qt.Assert(t, qt.IsNil(NewPrinter(printerVariant(lang)).Print(&out, f)))
+				qt.Check(t, qt.Equals(out.String(), want))
+			})
+		}
+	}
+}
