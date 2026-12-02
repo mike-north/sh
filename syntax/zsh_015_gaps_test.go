@@ -15,12 +15,12 @@ func TestZshContinuedGroupExpansion(t *testing.T) {
 	t.Parallel()
 	const lang = syntax.LangZsh
 	for _, tc := range []struct {
-		tail, wantType, shellOutput, formattedOutput string
+		tail, wantType, shellOutput string
 	}{
-		{"(printf INNER)", "*syntax.Lit", "<INNER>\n", "<$(printf>\n<INNER)>\n"},
-		{"((1+2))", "*syntax.Lit", "<3>\n", "<$((1+2))>\n"},
-		{"[1+2]", "*syntax.Lit", "<3>\n", "<$[1+2]>\n"},
-		{"{v:-INNER}", "*syntax.Lit", "<INNER>\n", "<{v:-INNER}>\n"},
+		{"(printf INNER)", "*syntax.CmdSubst", "<INNER>\n"},
+		{"((1+2))", "*syntax.ArithmExp", "<3>\n"},
+		{"[1+2]", "*syntax.ArithmExp", "<3>\n"},
+		{"{v:-INNER}", "*syntax.ParamExp", "<INNER>\n"},
 	} {
 		t.Run(tc.tail, func(t *testing.T) {
 			t.Parallel()
@@ -34,24 +34,17 @@ func TestZshContinuedGroupExpansion(t *testing.T) {
 				part := call.Args[2].Parts[0].(*syntax.DblQuoted).Parts[0]
 				qt.Check(t, qt.Equals(typeName(part), tc.wantType))
 				if pass == 0 {
-					offset := len(prefix)
-					if strings.HasPrefix(tc.tail, "{") {
-						offset += 1 + len(continued)
-					}
-					qt.Check(t, qt.Equals(part.Pos().Offset(), uint(offset)))
+					qt.Check(t, qt.Equals(part.Pos(), syntax.NewPos(uint(len(prefix)), 3, 13)))
+					qt.Check(t, qt.Equals(part.End().Offset(), uint(len(src)-3)))
 				}
 				printed := formatContinuation(t, lang, file)
-				if pass == 2 {
-					qt.Check(t, qt.Equals(printed, src))
-				}
-				want := tc.shellOutput
 				if pass > 0 {
-					want = tc.formattedOutput
+					qt.Check(t, qt.Equals(printed, src))
 				}
 				stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
 				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
 				qt.Check(t, qt.Equals(stderr, ""))
-				qt.Check(t, qt.Equals(string(stdout), want))
+				qt.Check(t, qt.Equals(string(stdout), tc.shellOutput))
 				src = printed
 			}
 		})
@@ -66,13 +59,14 @@ func TestZshANSIQuotedHeredocEscape(t *testing.T) {
 	src := source
 	for pass := range 3 {
 		file := parseContinuation(t, lang, src)
-		qt.Check(t, qt.HasLen(file.Stmts, 4))
+		qt.Check(t, qt.HasLen(file.Stmts, 2))
 		redir := file.Stmts[0].Redirs[0]
-		qt.Check(t, qt.Equals(redir.Hdoc.Lit(), "body\n"))
-		qt.Check(t, qt.Equals(redir.ClosePos, syntax.NewPos(20, 3, 1)))
-		qt.Check(t, qt.Equals(redir.CloseEnd, syntax.NewPos(24, 3, 5)))
+		qt.Check(t, qt.Equals(redir.Hdoc.Lit(), "body\ncA\\q\nprintf 'FAKE\\n'\n"))
+		qt.Check(t, qt.Equals(redir.ClosePos, syntax.NewPos(41, 5, 1)))
+		qt.Check(t, qt.Equals(redir.CloseEnd, syntax.NewPos(44, 5, 4)))
 		printed := formatContinuation(t, lang, file)
 		qt.Check(t, qt.Equals(printed, src))
+		qt.Check(t, qt.Equals(formatContinuation(t, syntax.LangAuto, file), src))
 		stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
 		qt.Assert(t, qt.IsNil(err), qt.Commentf("pass %d: %s", pass, stderr))
 		qt.Check(t, qt.Equals(stderr, ""))
@@ -92,16 +86,13 @@ func TestZshContinuedGroupCommandName(t *testing.T) {
 		sub := group.Stmts[0].Cmd.(*syntax.Subshell)
 		call := sub.Stmts[0].Cmd.(*syntax.CallExpr)
 		arg := call.Args[0].Parts[0].(*syntax.DblQuoted)
-		qt.Check(t, qt.Equals(typeName(arg.Parts[0]), "*syntax.Lit"))
+		qt.Assert(t, qt.Equals(typeName(arg.Parts[0]), "*syntax.CmdSubst"))
+		inner := arg.Parts[0].(*syntax.CmdSubst).Stmts[0].Cmd.(*syntax.CallExpr)
+		qt.Check(t, qt.Equals(inner.Args[1].Lit(), "printf"))
 		stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
 		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-		if pass == 0 {
-			qt.Check(t, qt.Equals(stderr, ""))
-			qt.Check(t, qt.Equals(string(stdout), "INNER\n"))
-		} else {
-			qt.Check(t, qt.IsTrue(strings.Contains(stderr, "command not found: $(printf printf)")))
-			qt.Check(t, qt.Equals(string(stdout), "\n"))
-		}
+		qt.Check(t, qt.Equals(stderr, ""))
+		qt.Check(t, qt.Equals(string(stdout), "INNER\n"))
 		printed := formatContinuation(t, lang, file)
 		if pass > 0 {
 			qt.Check(t, qt.Equals(printed, src))
@@ -112,14 +103,47 @@ func TestZshContinuedGroupCommandName(t *testing.T) {
 
 func TestZshContinuedNestedLength(t *testing.T) {
 	t.Parallel()
-	const source = "printf '<%s>\\n' \u0024{" + continued + "#$" + continued + "(printf X)}\n"
-	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-	_, err := parser.Parse(iotest.OneByteReader(strings.NewReader(source)), "")
-	qt.Check(t, qt.ErrorMatches(err, "3:1: not a valid parameter expansion operator: .*"))
-	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), source)
-	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-	qt.Check(t, qt.Equals(stderr, ""))
-	qt.Check(t, qt.Equals(string(stdout), "<1>\n"))
+	const lang = syntax.LangZsh
+	for _, tc := range []struct {
+		tail, wantType, stdout string
+	}{
+		{continued + "(printf X)", "*syntax.CmdSubst", "<1>\n"},
+		{continued + "((1+2))", "*syntax.ArithmExp", "<1>\n"},
+		{continued + "[1+2]", "*syntax.ArithmExp", "<1>\n"},
+		{continued + "{missing:-XX}", "*syntax.ParamExp", "<2>\n"},
+		{continued + continued + "((printf X))", "*syntax.CmdSubst", "<1>\n"},
+	} {
+		t.Run(tc.tail, func(t *testing.T) {
+			t.Parallel()
+			const prefix = "printf '<%s>\\n' ${" + continued + "#"
+			src := prefix + "$" + tc.tail + "}\n"
+			dir := t.TempDir()
+			for pass := range 3 {
+				file := parseContinuation(t, lang, src)
+				param := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[2].Parts[0].(*syntax.ParamExp)
+				qt.Check(t, qt.IsTrue(param.Length))
+				qt.Check(t, qt.IsNil(param.Param))
+				qt.Assert(t, qt.Equals(typeName(param.NestedParam), tc.wantType))
+				if pass == 0 {
+					qt.Check(t, qt.Equals(param.NestedParam.Pos(), syntax.NewPos(uint(len(prefix)), 2, 2)))
+					qt.Check(t, qt.Equals(param.NestedParam.End().Offset(), uint(len(src)-2)))
+				}
+				stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
+				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+				qt.Check(t, qt.Equals(stderr, ""))
+				qt.Check(t, qt.Equals(string(stdout), tc.stdout))
+				printed := formatContinuation(t, lang, file)
+				if pass > 0 {
+					qt.Check(t, qt.Equals(printed, src))
+				}
+				src = printed
+			}
+		})
+	}
+	const quoted = "printf '<%s>\\n' \"${#" + "$" + continued + "(printf X)}\"\n"
+	parser := syntax.NewParser(syntax.Variant(lang))
+	_, err := parser.Parse(iotest.OneByteReader(strings.NewReader(quoted)), "")
+	qt.Check(t, qt.ErrorMatches(err, "2:1: not a valid parameter expansion operator: .*"))
 }
 
 func TestZshContinuedFunctionNames(t *testing.T) {
@@ -128,8 +152,11 @@ func TestZshContinuedFunctionNames(t *testing.T) {
 	for _, tc := range []struct {
 		spelling, wantName, invoke string
 	}{
-		{"\"quoted\"", "", "quoted"},
-		{"a\\ b", "a\\ b", "'a b'"},
+		{"\"quoted\"", "quoted", "quoted"},
+		{"a\\ b", "a b", "'a b'"},
+		{"'é'\" name\"", "é name", "'é name'"},
+		{"\"\"", "", "''"},
+		{"$'a\\tb'", "a\tb", "$'a\\tb'"},
 	} {
 		t.Run(tc.spelling, func(t *testing.T) {
 			t.Parallel()
@@ -140,18 +167,12 @@ func TestZshContinuedFunctionNames(t *testing.T) {
 				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
 				qt.Check(t, qt.Equals(stderr, ""))
 				qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
-				if tc.wantName == "" {
-					parser := syntax.NewParser(syntax.Variant(lang))
-					_, err := parser.Parse(strings.NewReader(src), "")
-					qt.Check(t, qt.ErrorMatches(err, "3:1: a command can only contain words and redirects; encountered .*"))
-					break
-				}
 				file := parseContinuation(t, lang, src)
 				decl := file.Stmts[0].Cmd.(*syntax.FuncDecl)
 				qt.Assert(t, qt.HasLen(decl.Names, 3))
 				qt.Check(t, qt.Equals(decl.Names[1].Value, tc.wantName))
-				qt.Check(t, qt.Equals(decl.Names[1].Pos().Offset(), uint(2)))
-				qt.Check(t, qt.Equals(decl.Names[1].End().Offset(), uint(2+len(tc.spelling))))
+				qt.Check(t, qt.Equals(decl.Names[1].Pos(), syntax.NewPos(2, 1, 3)))
+				qt.Check(t, qt.Equals(decl.Names[1].End(), syntax.NewPos(uint(2+len(tc.spelling)), 1, uint(3+len(tc.spelling)))))
 				qt.Check(t, qt.Equals(decl.Names[2].Value, "$"))
 				printed := formatContinuation(t, lang, file)
 				if pass > 0 {
@@ -163,23 +184,55 @@ func TestZshContinuedFunctionNames(t *testing.T) {
 	}
 }
 
+func TestZshDynamicFunctionName(t *testing.T) {
+	t.Parallel()
+	// Known divergence. A quoted fragment can still be part of a filename
+	// pattern. The function name depends on the files in the working directory.
+	const source = ": > abname\nf \"ab\"* () printf 'BODY\\n'\nabname\n"
+	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
+	_, err := parser.Parse(strings.NewReader(source), "")
+	qt.Check(t, qt.ErrorMatches(err, "2:9: a command can only contain words and redirects; encountered .*"))
+	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), source)
+	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+	qt.Check(t, qt.Equals(stderr, ""))
+	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+}
+
 func TestMkshEmptyHeredocAtEOF(t *testing.T) {
 	t.Parallel()
 	const lang = syntax.LangMirBSDKorn
-	const prefix = "cat <<$'\\0'\nlast"
-	for _, tc := range []struct{ name, suffix string }{
-		{"no final newline", ""},
-		{"final newline", "\n"},
+	for _, tc := range []struct {
+		name, source, body string
+		reject             bool
+	}{
+		{"no final newline", "cat <<$'\\0'\nlast", "", true},
+		{"final newline", "cat <<$'\\0'\nlast\n", "last\n", false},
+		{"final escaped newline", "cat <<$'\\0'\nlast\\\n", "last\\\n", false},
+		{"empty body", "cat <<$'\\0'\n", "", false},
+		{"no opener newline", "cat <<$'\\0'", "", true},
+		{"plain empty delimiter", "cat <<''\nlast\n", "last\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := prefix + tc.suffix
-			for range 3 {
-				file := parseContinuation(t, lang, src)
-				redir := file.Stmts[0].Redirs[0]
-				qt.Check(t, qt.IsFalse(redir.ClosePos.IsValid()))
-				qt.Check(t, qt.IsFalse(redir.CloseEnd.IsValid()))
-				qt.Check(t, qt.Equals(redir.Hdoc.Lit(), "last"+tc.suffix))
-				qt.Check(t, qt.Equals(formatContinuation(t, lang, file), src))
+			src := tc.source
+			if tc.reject {
+				parser := syntax.NewParser(syntax.Variant(lang))
+				_, err := parser.Parse(iotest.OneByteReader(strings.NewReader(src)), "")
+				qt.Check(t, qt.ErrorMatches(err, "1:5: unclosed here-document .*"))
+			} else {
+				for range 3 {
+					file := parseContinuation(t, lang, src)
+					redir := file.Stmts[0].Redirs[0]
+					qt.Check(t, qt.IsFalse(redir.ClosePos.IsValid()))
+					qt.Check(t, qt.IsFalse(redir.CloseEnd.IsValid()))
+					if tc.body == "" {
+						qt.Check(t, qt.IsNil(redir.Hdoc))
+					} else {
+						qt.Check(t, qt.Equals(redir.Hdoc.Lit(), tc.body))
+					}
+					printed := formatContinuation(t, lang, file)
+					qt.Check(t, qt.Equals(printed, src))
+					src = printed
+				}
 			}
 			t.Run("shell", func(t *testing.T) {
 				path, err := exec.LookPath("mksh")
@@ -190,14 +243,14 @@ func TestMkshEmptyHeredocAtEOF(t *testing.T) {
 				cmd.Args[0] = "mksh"
 				cmd.Env = []string{"PATH=/usr/bin:/bin"}
 				got, err := cmd.CombinedOutput()
-				if tc.suffix == "" {
+				if tc.reject {
 					var exit *exec.ExitError
 					qt.Assert(t, qt.ErrorAs(err, &exit))
 					qt.Check(t, qt.Equals(exit.ExitCode(), 1))
 					qt.Check(t, qt.Equals(string(got), "E: mksh: here document '' unclosed\n"))
 				} else {
 					qt.Assert(t, qt.IsNil(err))
-					qt.Check(t, qt.Equals(string(got), "last\n"))
+					qt.Check(t, qt.Equals(string(got), tc.body))
 				}
 			})
 		})

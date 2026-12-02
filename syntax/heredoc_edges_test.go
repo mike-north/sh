@@ -29,6 +29,7 @@ func TestHeredocPhysicalCloser(t *testing.T) {
 		// Adding len("EOF") to ClosePos falls short, and there is no Hdoc.
 		{"ignored NUL in closer", "<<'EOF'\n", "", "E\x00OF", shellVariants &^ LangZsh, 1, 5},
 		{"Zsh NUL as closer", "<<$'\\0'\n", "", "\x00", LangZsh, 1, 2},
+		{"Zsh control escape", "<<$'\\C-A'\n", "C-A\n", "\x01", LangZsh, 1, 2},
 	} {
 		for lang := range tc.lang.bits() {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {

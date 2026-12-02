@@ -192,6 +192,8 @@ var errHeredocInvalidUnicode = errors.New("invalid Unicode escape in heredoc del
 // Unicode escapes use UTF-8 regardless of locale.
 // A null byte truncates this fragment unless the dialect preserves it.
 func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]byte, error) {
+	var meta int
+	var control bool
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if b == '\\' && i+1 < len(s) {
@@ -216,6 +218,22 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]
 				b = '\v'
 			case '\\', '\'', '"', '?':
 				b = c
+			case 'C', 'M':
+				if !zsh {
+					dst = append(dst, '\\', c)
+					continue
+				}
+				if i+1 < len(s) && s[i+1] == '-' {
+					i++
+				}
+				if c == 'C' {
+					control = true
+				} else if control {
+					meta = 2 // apply meta before control
+				} else {
+					meta = 1
+				}
+				continue
 			case 'c':
 				if zsh {
 					// Zsh removes the backslash and leaves the c literal.
@@ -273,18 +291,45 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]
 					}
 					*nonASCIIUnicode = *nonASCIIUnicode || n >= utf8.RuneSelf
 					dst = utf8.AppendRune(dst, rune(n))
+					if control || meta != 0 {
+						dst[len(dst)-1] = zshANSIKey(dst[len(dst)-1], control, meta)
+						control, meta = false, 0
+					}
 					continue
 				}
 				b = byte(n)
 			default:
-				dst = append(dst, '\\', c)
-				continue
+				if !zsh {
+					dst = append(dst, '\\')
+				}
+				b = c
 			}
 		}
 		if b == 0 && !zsh {
 			break
 		}
+		if control || meta != 0 {
+			b = zshANSIKey(b, control, meta)
+			control, meta = false, 0
+		}
 		dst = append(dst, b)
 	}
 	return dst, nil
+}
+
+func zshANSIKey(b byte, control bool, meta int) byte {
+	if meta == 2 {
+		b |= 0x80
+	}
+	if control {
+		if b == '?' {
+			b = 0x7f
+		} else {
+			b &= 0x9f
+		}
+	}
+	if meta == 1 {
+		b |= 0x80
+	}
+	return b
 }

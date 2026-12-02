@@ -523,6 +523,9 @@ type FuncDecl struct {
 	Names []*Lit // When declaring many func names with [LangZsh].
 
 	Body *Stmt
+
+	// Source words for Zsh names that underwent quote removal.
+	nameWords []*Word
 }
 
 func (f *FuncDecl) Pos() Pos { return f.Position }

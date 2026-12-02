@@ -5,6 +5,7 @@
 - **syntax**
   - Preserve Zsh function names when formatting declarations and decoding typed JSON - mike-north/sh-ast#135
   - Parse raw trailing `$` in Zsh `function` names and distinguish continued headers from function bodies on a new line - mike-north/sh-ast#137
+  - Preserve Zsh expansions in continued groups and length operands, remove quoting from static function names, and match Zsh ANSI-C and mksh empty heredoc delimiters - mike-north/sh-ast#138
 
 ## [3.14.7] - 2026-12-02
 

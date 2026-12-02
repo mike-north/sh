@@ -843,7 +843,9 @@ func (p *Parser) dqToken(r rune) token {
 }
 
 func (p *Parser) zshDoubleQuoted() bool {
-	return p.lang.in(LangZsh) && !p.zshParam && p.quote == dblQuotes
+	// A parenthesized word is read once before it runs as a command,
+	// removing continuations before its double quotes are lexed again.
+	return p.lang.in(LangZsh) && !p.zshParam && !p.zshGroup && p.quote == dblQuotes
 }
 
 func (p *Parser) dollarToken(quoted bool) token {
@@ -1682,6 +1684,12 @@ func (p *Parser) quotedHdocWord(legacy []byte, allowEOF bool) (body *Word, allow
 		if allowUnclosed && r == '`' {
 			break
 		}
+	}
+	if p.lang == LangMirBSDKorn {
+		// An empty delimiter can match mksh's implicit empty line at EOF.
+		// A truncated body line (or opener) leaves no such line.
+		allowUnclosed = len(stop) == 0 && r == runeEOF &&
+			(p.lineStart || bytes.HasSuffix(p.litBs, []byte{'\n'}))
 	}
 	if !allowUnclosed {
 		p.litBs = nil

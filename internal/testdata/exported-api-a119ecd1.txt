@@ -663,7 +663,9 @@ type FuncDecl struct {
 	Name     *Lit
 	Names    []*Lit
 	Body     *Stmt
-}
+
+}// contains filtered or unexported fields
+
 type GlobOperator token
 type IfClause struct {
 	Position Pos
