@@ -225,12 +225,10 @@ type colCounter struct {
 
 func (c *colCounter) addByte(b byte) {
 	switch b {
-	case tabwriter.Escape:
-		return // the tabwriter strips the marker from the output
 	case '\n':
 		c.column = 0
 		c.lineStart = true
-	case '\t', ' ':
+	case '\t', ' ', tabwriter.Escape:
 	default:
 		c.lineStart = false
 	}
@@ -428,6 +426,10 @@ func (p *Printer) semiOrNewl(s string, pos Pos) {
 }
 
 func (p *Printer) writeLit(s string) {
+	p.writeLitWithEscapes(s, p.w)
+}
+
+func (p *Printer) writeLitWithEscapes(s string, escapes bufWriter) {
 	// Nested <<- writers protect data after stripping indentation; other
 	// writers must hide literal layout-control bytes from text/tabwriter.
 	nested := hasHeredocIndent(p.w)
@@ -437,8 +439,8 @@ func (p *Printer) writeLit(s string) {
 	// visible to tabwriter's alignment of subsequent lines and comments.
 	if !nested && !capture && strings.ContainsAny(s, "\t\v\f") {
 		if strings.Contains(s, "\t") {
-			p.w.WriteByte(tabwriter.Escape)
-			defer p.w.WriteByte(tabwriter.Escape)
+			escapes.WriteByte(tabwriter.Escape)
+			defer escapes.WriteByte(tabwriter.Escape)
 		} else {
 			for {
 				i := strings.IndexAny(s, "\v\f")
@@ -446,9 +448,9 @@ func (p *Printer) writeLit(s string) {
 					break
 				}
 				p.w.WriteString(s[:i])
-				p.w.WriteByte(tabwriter.Escape)
+				escapes.WriteByte(tabwriter.Escape)
 				p.w.WriteByte(s[i])
-				p.w.WriteByte(tabwriter.Escape)
+				escapes.WriteByte(tabwriter.Escape)
 				s = s[i+1:]
 			}
 		}
@@ -1706,10 +1708,14 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if cmd.Name != nil {
 			names = []*Lit{cmd.Name}
 		}
+		escapes := p.w
+		if p.w == &p.cols {
+			escapes = p.cols.Writer // escape markers take no space in a name
+		}
 		var lastName *Lit
 		for _, name := range names {
 			p.spacePad(Pos{})
-			p.writeLit(name.Value)
+			p.writeLitWithEscapes(name.Value, escapes)
 			p.wantSpace = spaceRequired
 			lastName = name
 		}
