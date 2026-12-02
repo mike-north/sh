@@ -697,11 +697,13 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 		p.wantNewline, p.mustNewline = false, false
 		if atEOF && i == len(hdocs)-1 && doc.partial {
 			restoreIndent := withoutHeredocIndent(&p.w)
+			var body string
 			if r.Hdoc != nil {
-				p.writeLit(r.Hdoc.Lit())
+				body = r.Hdoc.Lit()
+				p.writeLit(body)
 			}
 			if restoreIndent != nil {
-				restoreIndent()
+				restoreIndent(body != "" && !strings.HasSuffix(body, "\n"))
 			}
 			keptEOF = true
 			break
@@ -747,7 +749,7 @@ func (p *Printer) flushHeredocs(atEOF bool) bool {
 			}
 			p.writeLit(doc.stop)
 			if restoreIndent != nil {
-				restoreIndent()
+				restoreIndent(false)
 			}
 		}
 		if r.Hdoc != nil {
@@ -2056,8 +2058,8 @@ type extraIndenter struct {
 	firstChange int
 	curLine     []byte
 
-	// Joining applies only to unquoted heredocs. continued describes the
-	// preceding physical line, independently of the indentation baseline.
+	// Joining applies only to unquoted heredocs. continued also covers
+	// a partial line already printed while the indenter was bypassed.
 	joinLines bool
 	continued bool
 
@@ -2072,6 +2074,7 @@ func (e *extraIndenter) WriteByte(b byte) error {
 		return nil
 	}
 	continued := e.continued
+	e.continued = false
 	if e.joinLines {
 		// Pairs quote each other; only an odd trailing run escapes newline.
 		backslashes := 0
@@ -2167,15 +2170,19 @@ func hasHeredocIndent(w bufWriter) bool {
 
 // withoutHeredocIndent bypasses the indenters while retaining any backquote
 // escaping. Call it at a line boundary, when the indenters have no buffered
-// output. The returned function restores the writer chain, if it changed.
-func withoutHeredocIndent(w *bufWriter) func() {
+// output. The returned function restores the writer chain and suppresses
+// indentation of any remaining bytes on a partially written line.
+func withoutHeredocIndent(w *bufWriter) func(midLine bool) {
 	switch wrapped := (*w).(type) {
 	case *extraIndenter:
 		*w = wrapped.bufWriter
 		restore := withoutHeredocIndent(w)
-		return func() {
+		return func(midLine bool) {
 			if restore != nil {
-				restore()
+				restore(midLine)
+			}
+			if midLine {
+				wrapped.continued = true
 			}
 			*w = wrapped
 		}
