@@ -225,10 +225,12 @@ type colCounter struct {
 
 func (c *colCounter) addByte(b byte) {
 	switch b {
+	case tabwriter.Escape:
+		return // the tabwriter strips the marker from the output
 	case '\n':
 		c.column = 0
 		c.lineStart = true
-	case '\t', ' ', tabwriter.Escape:
+	case '\t', ' ':
 	default:
 		c.lineStart = false
 	}
