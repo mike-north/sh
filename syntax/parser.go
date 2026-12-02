@@ -3408,7 +3408,7 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	firstDollar := -1
 	for {
 		var name *Lit
-		if p.tok == _LitWord && p.val != "{" {
+		if p.tok == _LitWord && p.val != "{" && (firstDollar < 0 || p.val != "}") {
 			name = p.lit(p.pos, p.val)
 		} else if p.lang == LangZsh {
 			name = p.zshFuncDollarName()
@@ -3422,7 +3422,8 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 		names = append(names, name)
 		p.next()
 	}
-	hasParens := p.got(leftParen)
+	// A nonempty parenthesized word after a raw dollar remains a word.
+	hasParens := (firstDollar < 0 || p.r == ')') && p.got(leftParen)
 	var bodyPrefix []*Lit
 	if firstDollar >= 0 && p.zshFuncHasMoreWordParts(hasParens) {
 		// Another word part in the header is outside the trailing-dollar
@@ -3459,7 +3460,7 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 }
 
 func (p *Parser) zshFuncHasMoreWordParts(hasParens bool) bool {
-	return !hasParens && !p.stopToken() && !p.peekRedir() && !(p.tok == _LitWord && p.val == "{")
+	return !hasParens && !p.stopToken() && !p.peekRedir() && !(p.tok == _LitWord && (p.val == "{" || p.val == "}"))
 }
 
 func (p *Parser) zshFuncDollarName() *Lit {
@@ -3501,6 +3502,13 @@ func (p *Parser) zshFuncTrailingDollar() bool {
 		return p.peek() != '(' && !p.zshNumRange()
 	case '>':
 		return p.peek() != '('
+	case '`':
+		return p.backquoteEnd()
+	case '}':
+		switch p.peek() {
+		case ' ', '\t', '\n', '\r', ';', '&', '|', ')', utf8.RuneSelf:
+			return true
+		}
 	}
 	return false
 }
@@ -3639,22 +3647,21 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 	} else {
 		p.got(_Newl)
 	}
-	comments := p.accComs
-	// TODO: reject any body which isn't a compound command, like a quoted word
-	fd.Body = p.getStmt(false, false, true, bodyPrefix...)
+	if rawDollarHeaderEnd != nil && p.zshFuncEmptyBody() {
+		// Charge the empty body like a regular statement and keep the
+		// enclosing token available to its own parser.
+		p.enterNode()
+		p.leaveNode()
+		if p.err == nil {
+			fd.Body = &Stmt{Position: *rawDollarHeaderEnd, Comments: p.accComs}
+			p.accComs = nil
+		}
+	} else {
+		// TODO: reject any body which isn't a compound command, like a quoted word
+		fd.Body = p.getStmt(false, false, true, bodyPrefix...)
+	}
 	if fd.Body == nil {
-		if rawDollarHeaderEnd != nil && p.err == nil {
-			switch p.tok {
-			case _EOF, andAnd, orOr, or, rightParen:
-				// Zsh allows an empty short body before a terminator.
-				// Anchor it at the end of the header's source without
-				// inventing braces or consuming the enclosing token.
-				fd.Body = &Stmt{Position: *rawDollarHeaderEnd, Comments: comments}
-			}
-		}
-		if fd.Body == nil {
-			p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
-		}
+		p.followErr(fd.Pos(), "foo()", noQuote("a statement"))
 	} else if moreNameParts {
 		if nested, ok := fd.Body.Cmd.(*FuncDecl); ok && !nested.RsrvWord && len(fd.Body.Redirs) == 0 {
 			// The fallback recognized a bare declaration on the same
@@ -3673,6 +3680,18 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 		fd.Names = names
 	}
 	s.Cmd = fd
+}
+
+func (p *Parser) zshFuncEmptyBody() bool {
+	switch p.tok {
+	case _EOF, andAnd, orOr, or, orAnd, rightParen, dblSemicolon, semiAnd, dblSemiAnd, semiOr:
+		return true
+	case _LitWord:
+		return p.val == "}"
+	case bckQuote:
+		return p.backquoteEnd()
+	}
+	return false
 }
 
 // ParseDepthError is a binding resource refusal, not a shell grammar diagnostic.

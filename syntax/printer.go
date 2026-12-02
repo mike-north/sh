@@ -1751,7 +1751,8 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		bodyContinuesHeader := keywordWithoutParens && nestedFunc && cmd.Body.Pos().Line() == headerLine
 		// Keep words and () from a short Zsh body out of the header.
 		block, blockBody := cmd.Body.Cmd.(*Block)
-		bodyNeedsNewline := keywordWithoutParens && (bodyOnLaterLine && nestedFunc && !nested.RsrvWord ||
+		bodyNeedsNewline := keywordWithoutParens && (bodyOnLaterLine &&
+			(nestedFunc && !nested.RsrvWord || zshFuncBodyStartsWithDollarName(cmd.Body.Cmd)) ||
 			dollarName && (!blockBody || !p.minify && len(bodyComments) > 0 || p.minify && len(block.Stmts) == 0))
 		if bodyNeedsNewline {
 			p.advanceLine(headerLine)
@@ -1869,6 +1870,34 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		panic(fmt.Sprintf("syntax.Printer: unexpected node type %T", cmd))
 	}
 	return startRedirs
+}
+
+// zshFuncBodyStartsWithDollarName recognizes a call whose leading word
+// would be read as another declaration name if joined to the header.
+func zshFuncBodyStartsWithDollarName(cmd Command) bool {
+	for binary, ok := cmd.(*BinaryCmd); ok; binary, ok = cmd.(*BinaryCmd) {
+		cmd = binary.X.Cmd
+	}
+	call, ok := cmd.(*CallExpr)
+	if !ok || len(call.Args) == 0 || call.Args[0].Lit() == "" {
+		return false
+	}
+	parts := call.Args[0].Parts
+	// A raw dollar obtained by ordinary word parsing is its own Lit.
+	if parts[len(parts)-1].(*Lit).Value != "$" {
+		return false
+	}
+	if len(parts) > 1 {
+		return true
+	}
+	// A standalone dollar can also be the first word of the header
+	// fallback. In that case an unsupported name follows it.
+	for _, arg := range call.Args[1:] {
+		if len(arg.Parts) != 1 || arg.Lit() == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // binaryCmdRest prints the operator and Y of a BinaryCmd whose X has been printed.

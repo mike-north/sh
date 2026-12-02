@@ -898,6 +898,7 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 		{"keyword raw dollar empty braces", "function f p/$ { }\n", ""},
 		{"keyword continued header", "function f \\\np/$ () { :; }\n", "function f p/$ () { :; }\n"},
 		{"keyword split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n"},
+		{"keyword split before call", "function f\np/$ (:)\n", ""},
 		{"keyword split after dollar", "function f p/$\n() { :; }\n", ""},
 		{"keyword semicolon before call", "function f p/$; echo hi\n", "function f p/$\necho hi\n"},
 		{"keyword semicolon before declaration", "function f p/$; g() { :; }\n", "function f p/$\ng() { :; }\n"},
@@ -987,6 +988,7 @@ func TestPrintZshFuncDeclKeywordComments(t *testing.T) {
 		"function f p/$ # header\n{}\n",
 		"function f p/$ # header\n() { :; }\n",
 		"function f # header\np/$ () { :; }\n",
+		"function f # header\np/$ (:)\n",
 	} {
 		parser := NewParser(Variant(LangZsh), KeepComments(true))
 		file, err := parser.Parse(strings.NewReader(tc), "")
