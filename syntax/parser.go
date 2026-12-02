@@ -538,6 +538,7 @@ type Parser struct {
 	parens        *parenLookahead
 	parenStorage  *parenLookahead
 	probeRune     rune
+	probeZshTick  bool
 	parenScout    bool
 	parenDepth    int
 

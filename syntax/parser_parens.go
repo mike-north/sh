@@ -142,6 +142,7 @@ func (p *Parser) ambiguousParen() WordPart {
 		p.parens = p.parenStorage
 		p.parens.base, p.parens.err = p.offs, p.readErr
 		p.parens.data = append(p.parens.data[:0], p.bs...)
+		p.bs = p.parens.data
 	}
 	input := p.parens
 	if input.plans == nil {
@@ -310,6 +311,13 @@ func (p *Parser) probeParen() parenPlan {
 	if p.err == nil && raw.right.IsValid() && raw.comment && p.lang.in(langBashLike) {
 		start.restore(p)
 		selected = p.scanParen(true, key.heredoc)
+		if !selected.plan.command && selected.outer.IsValid() && raw.right != selected.right {
+			// Bash checks the arithmetic candidate's parenthesis balance
+			// again without skipping comments. A closer hidden by a
+			// comment can turn a candidate with adjacent closers into a
+			// command substitution.
+			selected.plan = parenPlan{command: true, right: selected.outer}
+		}
 		if !key.quoted && raw.outer != selected.outer {
 			selected.plan.invalid = true
 		}
@@ -338,6 +346,9 @@ type parenScan struct {
 }
 
 func (p *Parser) scanParen(comments, heredoc bool) (result parenScan) {
+	oldTick := p.probeZshTick
+	p.probeZshTick = false
+	defer func() { p.probeZshTick = oldTick }()
 	p.rune() // '(' after '$('
 	p.next()
 	depth, brackets := 0, 0
@@ -369,6 +380,8 @@ func (p *Parser) scanParen(comments, heredoc bool) (result parenScan) {
 
 		r, pos := p.probeRune, p.pos
 		switch r {
+		case '`':
+			p.probeZshTick = !p.probeZshTick
 		case '#':
 			if p.lang.in(langBashLike) && blank {
 				result.comment = true
@@ -385,7 +398,7 @@ func (p *Parser) scanParen(comments, heredoc bool) (result parenScan) {
 				depth--
 				break
 			}
-			if p.lang == LangZsh && brackets > 0 {
+			if p.lang == LangZsh && (brackets > 0 || p.probeZshTick) {
 				result.plan.command, result.plan.drop = true, dropped
 				return result
 			}
@@ -440,6 +453,10 @@ func (p *Parser) nextParenProbe() {
 	p.probeRune, p.pos, p.tok, p.spaced = r, p.nextPos(), illegalTok, false
 	switch r {
 	case '$':
+		if p.probeZshTick {
+			p.rune()
+			return
+		}
 		p.tok = p.dollarToken(p.lang == LangZsh)
 		if p.lang.in(langBashLike) && p.tok == dollBrace &&
 			p.r != '|' && p.r != ' ' && p.r != '\t' && p.r != '\n' {
@@ -449,8 +466,10 @@ func (p *Parser) nextParenProbe() {
 		}
 		return
 	case '`':
-		p.tok = bckQuote
-		return
+		if p.lang != LangZsh {
+			p.tok = bckQuote
+			return
+		}
 	case '\'', '"':
 		if p.lang != LangZsh {
 			p.tok = p.regToken(r)

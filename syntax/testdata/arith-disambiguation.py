@@ -39,6 +39,7 @@ def inputs():
         "fallback": "printf first); printf second)",
         "adjacent closer": "printf first))",
         "comment with closers": "printf first # ))\n); printf second)",
+        "comment before adjacent closers": "printf first # )\n));",
         "comment with quote and closers": "printf one # ' ))\n); printf two)",
         "comment with opener": "printf first # (\n); printf second)",
         "comment with quote": "printf first # '\n); printf second)",
@@ -47,12 +48,14 @@ def inputs():
         "single-quoted opener": "printf %s '('))",
         "balanced quote": 'printf "a(b)"; printf one); printf second)',
         "backquotes": "printf '%s' `printf ')'`); printf second)",
+        "backquotes at adjacent closers": "printf '%s' `printf ')'`));",
         "heredoc with closers": "cat <<'END'\n))\nEND\n); printf second)",
         "heredoc with opener": "cat <<'END'\n(\nEND\n); printf second)",
         "case pattern": "case x in x) printf first;; esac); printf second)",
         "tilde assignment": "a=~~~~~~~~1; printf %s \"$a\"); printf second)",
         "leading continuation": CONT + "printf first); printf second)",
         "continuation inside argument": "printf fir" + CONT + "st); printf second)",
+        "continuation before separated closers": "printf fir" + CONT + "st) )",
         "two continuations inside arguments": "printf fir" + CONT + "st; printf ta"
         + CONT + "il); printf second)",
         "ordinary newline in fallback": "\nprintf first); printf second)",
@@ -60,6 +63,7 @@ def inputs():
         "arithmetic with ordinary command": "$(printf 4) + 3))",
         "arithmetic with parameter operand": "${a:-4} + 3))",
         "backquote and nested arithmetic": "`printf %s $((1+2))` + 4))",
+        "multiline printed subshell": "printf first; printf '\\n'\"$((1 + 2))\") )",
     }
     for name, body in bodies.items():
         for spelling, opener in {

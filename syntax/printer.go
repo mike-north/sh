@@ -1253,7 +1253,16 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 			p.wantSpace = spaceNotRequired
 		}
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
-		p.closingParen(cs.Stmts, cs.Last, cs.Left, cs.Right)
+		// Separate closers that are adjacent in the output. A continued
+		// word can make them adjacent even when the source had a line
+		// break, and expanding a subshell can do the opposite.
+		p.wantSpace = spaceNotRequired
+		if len(cs.Last) == 0 && len(cs.Stmts) == 1 && endsWithRparen(cs.Stmts[0]) &&
+			len(p.pendingHdocs) == 0 && (p.minify || !p.wantsNewline(cs.Right, false)) {
+			p.wantSpace = spaceRequired
+		}
+		p.spacePad(cs.Right)
+		p.rightParen(cs.Right)
 	}
 }
 
