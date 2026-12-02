@@ -1,6 +1,9 @@
 stdin source.zsh
 exec shfmt -ln=zsh
 cmp stdout formatted.zsh
+stdin formatted.zsh
+exec shfmt -ln=zsh
+cmp stdout formatted.zsh
 
 stdin source.zsh
 exec shfmt -ln=zsh --to-json
@@ -12,7 +15,18 @@ cmp stdout formatted.zsh
 
 stdin tree.json
 exec shfmt --from-json
-cmp stdout automatic.zsh
+cmp stdout formatted.zsh
+
+stdin tree.json
+exec shfmt -ln=zsh -i=3 -kp -s --from-json
+cmp stdout formatted.zsh
+
+stdin tree.json
+exec shfmt --from-json -mn
+cmp stdout minified.zsh
+stdin minified.zsh
+exec shfmt -ln=zsh -mn
+cmp stdout minified.zsh
 
 -- source.zsh --
 f p/$\
@@ -21,7 +35,7 @@ f p/$\
 function f = () { :; }
 -- formatted.zsh --
 f p/$ () /end
-function f =() { :; }
--- automatic.zsh --
-f p/$() /end
-function f =() { :; }
+function f = () { :; }
+-- minified.zsh --
+f p/$ ()/end
+function f = (){ :;}

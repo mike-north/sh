@@ -124,6 +124,33 @@ func TestDollarBeforeZshParens(t *testing.T) {
 	qt.Check(t, qt.IsNotNil(err))
 }
 
+func TestZshKeywordFunctionParserDivergences(t *testing.T) {
+	t.Parallel()
+	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
+
+	// Known divergence: zsh accepts an unescaped trailing dollar in a
+	// keyword declaration without parentheses, but the parser rejects it.
+	for _, source := range []string{"function p/$ { :; }", "function f p/$ { :; }"} {
+		_, err := parser.Parse(strings.NewReader(source), "")
+		qt.Check(t, qt.ErrorMatches(err, ".*can only be used to close a block"))
+	}
+
+	// Known divergence: zsh defines both names when the newline is
+	// escaped and only f when it is unescaped. The parser records the
+	// same positions and nested FuncDecls, even through typed JSON.
+	var joined, separated bytes.Buffer
+	for i, source := range []string{
+		"function f \\\np/$ () { :; }\n",
+		"function f  \np/$ () { :; }\n",
+	} {
+		file, err := parser.Parse(strings.NewReader(source), "")
+		qt.Assert(t, qt.IsNil(err))
+		out := []*bytes.Buffer{&joined, &separated}[i]
+		qt.Assert(t, qt.IsNil(typedjson.Encode(out, file)))
+	}
+	qt.Check(t, qt.Equals(joined.String(), separated.String()))
+}
+
 func TestDollarContinuationPositionsAndFormatting(t *testing.T) {
 	t.Parallel()
 	for _, lang := range continuationVariants {

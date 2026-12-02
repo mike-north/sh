@@ -1700,24 +1700,36 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if cmd.RsrvWord {
 			p.spacedString("function", Pos{})
 		}
-		var lastName *Lit
+		names := cmd.Names
 		if cmd.Name != nil {
-			p.spacedString(cmd.Name.Value, Pos{})
-			lastName = cmd.Name
-		} else {
-			for _, name := range cmd.Names {
-				p.spacedString(name.Value, Pos{})
-				lastName = name
-			}
+			names = []*Lit{cmd.Name}
+		}
+		var lastName *Lit
+		for _, name := range names {
+			p.spacePad(Pos{})
+			p.writeLit(name.Value)
+			p.wantSpace = spaceRequired
+			lastName = name
 		}
 		if !cmd.RsrvWord || cmd.Parens {
-			if p.lang == LangZsh && lastName != nil && strings.HasSuffix(lastName.Value, "$") {
-				p.space() // a name ending in $ would join () into a substitution
+			if lastName != nil && (strings.HasSuffix(lastName.Value, "$") || lastName.Value == "=") {
+				// A Zsh tree can reach the printer without dialect information.
+				// Keep () separate from a possible substitution opener.
+				p.space()
 			}
 			p.w.WriteString("()")
 			p.wantSpace = spaceNotRequired
 		}
-		if p.funcNextLine {
+		// A literal dollar can make the parser represent the rest of a
+		// Zsh keyword declaration as a nested FuncDecl. If it starts on
+		// the header line, keep it there so it still declares those names.
+		headerLine := cmd.Pos().Line()
+		if lastName != nil {
+			headerLine = lastName.End().Line()
+		}
+		_, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
+		bodyContinuesHeader := cmd.RsrvWord && !cmd.Parens && nestedFunc && cmd.Body.Pos().Line() == headerLine
+		if p.funcNextLine && !bodyContinuesHeader {
 			p.newline(Pos{}, false)
 			p.indent()
 		} else if !cmd.Parens || !p.minify {

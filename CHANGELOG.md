@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.14.8] - 2026-12-02
+
+- **syntax**
+  - Preserve Zsh function names when formatting declarations and decoding typed JSON - mike-north/sh-ast#135
+
 ## [3.14.7] - 2026-12-02
 
 - **cmd/shfmt**

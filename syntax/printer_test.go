@@ -889,30 +889,51 @@ const canonicalPath = "canonical.sh"
 func TestPrintZshFuncDeclNames(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, source, auto, zsh string
+		name, source, want string
 	}{
-		{"continued dollar", "f p/$\\\n\\\n()/end\n", "f p/$() /end\n", "f p/$ () /end\n"},
-		{"single dollar name", "p/$ () { :; }\n", "p/$() { :; }\n", "p/$ () { :; }\n"},
-		{"keyword dollar name", "function f p/$ () { :; }\n", "function f p/$() { :; }\n", "function f p/$ () { :; }\n"},
-		{"single equals name", "= () { :; }\n", "=() { :; }\n", "=() { :; }\n"},
-		{"multi-name equals", "f = () { :; }\n", "f =() { :; }\n", "f =() { :; }\n"},
-		{"keyword equals name", "function f = () { :; }\n", "function f =() { :; }\n", "function f =() { :; }\n"},
-		{"escaped tab", "f p/\\\t () { :; }\n", "f p/\\ () { :; }\n", "f p/\\ () { :; }\n"},
-		{"escaped vertical tab", "f p/\\\v () { :; }\n", "f p/\\ () { :; }\n", "f p/\\ () { :; }\n"},
-		{"escaped form feed", "f p/\\\f () { :; }\n", "f p/\\\n() { :; }\n", "f p/\\\n() { :; }\n"},
+		{"continued dollar", "f p/$\\\n\\\n()/end\n", "f p/$ () /end\n"},
+		{"single dollar name", "p/$ () { :; }\n", ""},
+		{"keyword dollar name", "function f p/$ () { :; }\n", ""},
+		{"single equals name", "= () { :; }\n", ""},
+		{"multi-name equals", "f = () { :; }\n", ""},
+		{"keyword equals name", "function f = () { :; }\n", ""},
+		{"escaped tab", "f p/\\\t() { :; }\n", ""},
+		{"escaped vertical tab", "f p/\\\v() { :; }\n", ""},
+		{"escaped form feed", "f p/\\\f() { :; }\n", ""},
+		{"other suffixes", "function p/\\< p/\\> p/= p/@ p/* p/? p/+ p/!() { :; }\n", ""},
+		{"numeric range", "f p/<1-2>() { :; }\n", ""},
+		{"keyword without parentheses", "function f p/\\$ { :; }\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(tc.source), "")
+			parser := NewParser(Variant(LangZsh))
+			file, err := parser.Parse(strings.NewReader(tc.source), "")
 			qt.Assert(t, qt.IsNil(err))
 			for _, lang := range []LangVariant{LangAuto, LangZsh} {
-				want := tc.auto
-				if lang == LangZsh {
-					want = tc.zsh
-				}
-				printed, err := strPrint(NewPrinter(printerVariant(lang)), file)
-				qt.Assert(t, qt.IsNil(err))
-				qt.Check(t, qt.Equals(printed, want), qt.Commentf("printer variant %s", lang))
+				t.Run(lang.String(), func(t *testing.T) {
+					for _, opts := range [][]PrinterOption{
+						nil,
+						{KeepPadding(true)},
+						{Minify(true)},
+						{Minify(true), KeepPadding(true), Indent(3)},
+						{KeepPadding(true), Indent(8)},
+						{SingleLine(true)},
+						{FunctionNextLine(true), Indent(2)},
+					} {
+						printer := NewPrinter(append([]PrinterOption{printerVariant(lang)}, opts...)...)
+						printed, err := strPrint(printer, file)
+						qt.Assert(t, qt.IsNil(err))
+						if len(opts) == 0 {
+							qt.Check(t, qt.Equals(printed, cmp.Or(tc.want, tc.source)))
+						}
+						reparsed, err := parser.Parse(strings.NewReader(printed), "")
+						qt.Assert(t, qt.IsNil(err), qt.Commentf("printed %q", printed))
+						qt.Check(t, qt.CmpEquals(reparsed, file, cmpOpt), qt.Commentf("printed %q", printed))
+						twice, err := strPrint(printer, reparsed)
+						qt.Assert(t, qt.IsNil(err))
+						qt.Check(t, qt.Equals(twice, printed))
+					}
+				})
 			}
 		})
 	}
@@ -925,7 +946,20 @@ func TestPrintZshFuncDeclKeywordNextLine(t *testing.T) {
 	qt.Assert(t, qt.IsNil(err))
 	printed, err := strPrint(NewPrinter(printerVariant(LangZsh), FunctionNextLine(true)), file)
 	qt.Assert(t, qt.IsNil(err))
-	qt.Check(t, qt.Equals(printed, "function f\np/$ ()\n{\n\t:\n}\n"))
+	qt.Check(t, qt.Equals(printed, "function f p/$ ()\n{\n\t:\n}\n"))
+	t.Run("zsh", func(t *testing.T) {
+		shell := externalShells[LangZsh]
+		shell.require(t)
+		const lookup = "key='p/$'; printf '<%s,%s>\\n' \"$+functions[f]\" \"$+functions[$key]\"\n"
+		for _, program := range []string{source, printed} {
+			cmd := exec.Command(shell.cmd, "-f")
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			cmd.Stdin = strings.NewReader(program + lookup)
+			output, err := cmd.CombinedOutput()
+			qt.Assert(t, qt.IsNil(err), qt.Commentf("%q produced %q", program, output))
+			qt.Check(t, qt.Equals(string(output), "<1,1>\n"))
+		}
+	})
 }
 
 func TestPrintMultiline(t *testing.T) {
