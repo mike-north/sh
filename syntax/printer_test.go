@@ -894,6 +894,14 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 		{"continued dollar", "f p/$\\\n\\\n()/end\n", "f p/$ () /end\n"},
 		{"single dollar name", "p/$ () { :; }\n", ""},
 		{"keyword dollar name", "function f p/$ () { :; }\n", ""},
+		{"keyword raw dollar without parentheses", "function f p/$ { :; }\n", ""},
+		{"keyword raw dollar empty braces", "function f p/$ { }\n", ""},
+		{"keyword continued header", "function f \\\np/$ () { :; }\n", "function f p/$ () { :; }\n"},
+		{"keyword split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n"},
+		{"keyword split before call", "function f\np/$ (:)\n", ""},
+		{"keyword split after dollar", "function f p/$\n() { :; }\n", ""},
+		{"keyword semicolon before call", "function f p/$; echo hi\n", "function f p/$\necho hi\n"},
+		{"keyword semicolon before declaration", "function f p/$; g() { :; }\n", "function f p/$\ng() { :; }\n"},
 		{"single equals name", "= () { :; }\n", ""},
 		{"multi-name equals", "f = () { :; }\n", ""},
 		{"keyword equals name", "function f = () { :; }\n", ""},
@@ -941,25 +949,66 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 
 func TestPrintZshFuncDeclKeywordNextLine(t *testing.T) {
 	t.Parallel()
-	const source = "function f p/$ () { :; }\n"
-	file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
-	qt.Assert(t, qt.IsNil(err))
-	printed, err := strPrint(NewPrinter(printerVariant(LangZsh), FunctionNextLine(true)), file)
-	qt.Assert(t, qt.IsNil(err))
-	qt.Check(t, qt.Equals(printed, "function f p/$ ()\n{\n\t:\n}\n"))
-	t.Run("zsh", func(t *testing.T) {
-		shell := externalShells[LangZsh]
-		shell.require(t)
-		const lookup = "key='p/$'; printf '<%s,%s>\\n' \"$+functions[f]\" \"$+functions[$key]\"\n"
-		for _, program := range []string{source, printed} {
-			cmd := exec.Command(shell.cmd, "-f")
-			cmd.Env = []string{"PATH=/usr/bin:/bin"}
-			cmd.Stdin = strings.NewReader(program + lookup)
-			output, err := cmd.CombinedOutput()
-			qt.Assert(t, qt.IsNil(err), qt.Commentf("%q produced %q", program, output))
-			qt.Check(t, qt.Equals(string(output), "<1,1>\n"))
+	for _, tc := range []struct {
+		name, source, printed, lookup string
+	}{
+		{"one line", "function f p/$ () { :; }\n", "function f p/$ ()\n{\n\t:\n}\n", "<1,1>\n"},
+		{"continued", "function f \\\np/$ () { :; }\n", "function f p/$ ()\n{\n\t:\n}\n", "<1,1>\n"},
+		{"split", "function f\np/$ () { :; }\n", "function f\np/$ ()\n{\n\t:\n}\n", "<1,0>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(tc.source), "")
+			qt.Assert(t, qt.IsNil(err))
+			printed, err := strPrint(NewPrinter(printerVariant(LangZsh), FunctionNextLine(true)), file)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(printed, tc.printed))
+			t.Run("zsh", func(t *testing.T) {
+				shell := externalShells[LangZsh]
+				shell.require(t)
+				const lookup = "key='p/$'; printf '<%s,%s>\\n' \"$+functions[f]\" \"$+functions[$key]\"\n"
+				for _, program := range []string{tc.source, printed} {
+					cmd := exec.Command(shell.cmd, "-f")
+					cmd.Env = []string{"PATH=/usr/bin:/bin"}
+					cmd.Stdin = strings.NewReader(program + lookup)
+					output, err := cmd.CombinedOutput()
+					qt.Assert(t, qt.IsNil(err), qt.Commentf("%q produced %q", program, output))
+					qt.Check(t, qt.Equals(string(output), tc.lookup))
+				}
+			})
+		})
+	}
+}
+
+func TestPrintZshFuncDeclKeywordComments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{
+		"function f p/$ # header\necho hi\n",
+		"function f p/$ # header\n{ :; }\n",
+		"function f p/$ # header\n{}\n",
+		"function f p/$ # header\n() { :; }\n",
+		"function f p/$ () # header\n{}\n",
+		"function f p/$ () # header\ng() { :; }\n",
+		"function f # header\np/$ () { :; }\n",
+		"function f # header\np/$ (:)\n",
+	} {
+		parser := NewParser(Variant(LangZsh), KeepComments(true))
+		file, err := parser.Parse(strings.NewReader(tc), "")
+		qt.Assert(t, qt.IsNil(err))
+		for _, opts := range [][]PrinterOption{nil, {FunctionNextLine(true)}, {KeepPadding(true)}, {SingleLine(true)}, {Minify(true)}} {
+			printer := NewPrinter(opts...)
+			printed, err := strPrint(printer, file)
+			qt.Assert(t, qt.IsNil(err))
+			if !printer.minify {
+				qt.Check(t, qt.Equals(strings.SplitN(printed, "\n", 2)[0], strings.SplitN(tc, "\n", 2)[0]))
+			}
+			second, err := parser.Parse(strings.NewReader(printed), "")
+			qt.Assert(t, qt.IsNil(err))
+			twice, err := strPrint(printer, second)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(twice, printed))
 		}
-	})
+	}
 }
 
 func TestPrintKeepPaddingZshFuncDeclNames(t *testing.T) {

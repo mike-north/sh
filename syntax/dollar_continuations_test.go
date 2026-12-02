@@ -124,31 +124,122 @@ func TestDollarBeforeZshParens(t *testing.T) {
 	qt.Check(t, qt.IsNotNil(err))
 }
 
-func TestZshKeywordFunctionParserDivergences(t *testing.T) {
+func TestZshKeywordFunctionDollarNames(t *testing.T) {
 	t.Parallel()
-	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-
-	// Known divergence: zsh accepts an unescaped trailing dollar in a
-	// keyword declaration without parentheses, but the parser rejects it.
-	for _, source := range []string{"function p/$ { :; }", "function f p/$ { :; }"} {
-		_, err := parser.Parse(strings.NewReader(source), "")
-		qt.Check(t, qt.ErrorMatches(err, ".*can only be used to close a block"))
-	}
-
-	// Known divergence: zsh defines both names when the newline is
-	// escaped and only f when it is unescaped. The parser records the
-	// same positions and nested FuncDecls, even through typed JSON.
-	var joined, separated bytes.Buffer
-	for i, source := range []string{
-		"function f \\\np/$ () { :; }\n",
-		"function f  \np/$ () { :; }\n",
+	const lang = syntax.LangZsh
+	for _, tc := range []struct {
+		name, source, want string
+		names              []string
+		parens             bool
+		body               string
+	}{
+		{"single", "function p/$ { :; }\n", "function p/$ { :; }\n", []string{"p/$"}, false, "*syntax.Block"},
+		{"standalone dollar", "function $ { :; }\n", "function $ { :; }\n", []string{"$"}, false, "*syntax.Block"},
+		{"multiple", "function f p/$ { :; }\n", "function f p/$ { :; }\n", []string{"f", "p/$"}, false, "*syntax.Block"},
+		{"name after dollar", "function p/$ f { :; }\n", "function p/$ f { :; }\n", []string{"p/$", "f"}, false, "*syntax.Block"},
+		{"continued header", "function f " + continued + "p/$ () { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
+		{"split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n", []string{"f"}, false, "*syntax.FuncDecl"},
+		{"split before a call", "function f\np/$ (:)\n", "function f\np/$ (:)\n", []string{"f"}, false, "*syntax.CallExpr"},
+		{"continuation after dollar", "function f p/$" + continued + " () { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
+		{"two continuations after dollar", "function f p/$" + continued + continued + "() { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
+		{"newline after dollar", "function f p/$\n () { :; }\n", "function f p/$\n() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
+		{"short body", "function p/$ f\n : ok\n", "function p/$ f\n: ok\n", []string{"p/$", "f"}, false, "*syntax.CallExpr"},
+		{"semicolon before brace", "function f p/$;{ :; }\n", "function f p/$ { :; }\n", []string{"f", "p/$"}, false, "*syntax.Block"},
+		{"semicolon before call", "function f p/$; echo hi\n", "function f p/$\necho hi\n", []string{"f", "p/$"}, false, "*syntax.CallExpr"},
+		{"semicolon before declaration", "function f p/$; g () { :; }\n", "function f p/$\ng() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
+		// Known divergence. Zsh expands these words as names. Preserve
+		// the legacy call representation and the default formatter's output.
+		{"another dollar word part", "function f p/$ $name\n", "function f p/$ $name\n", []string{"f"}, false, "*syntax.CallExpr"},
+		{"parenthesized word", "function f p/$ (N)\n", "function f p/$ (N)\n", []string{"f"}, false, "*syntax.CallExpr"},
+		{"continued header with literal dollar parts", "function f " + continued + "p/$ a$: () { :; }\n", "function f p/$ a$:() { :; }\n", []string{"f", "p/$", "a$:"}, true, "*syntax.Block"},
+		{"literal part before raw dollar name", "function f " + continued + "a$: p/$ () { :; }\n", "function f a$: p/$ () { :; }\n", []string{"f", "a$:", "p/$"}, true, "*syntax.Block"},
+		{"adjacent redirect", "function f p/$> /dev/null { :; }\n", "function f p/$ { :; } >/dev/null\n", []string{"f", "p/$"}, false, "*syntax.Block"},
+		{"implicit empty body", "function p/$", "function p/$\n", []string{"p/$"}, false, "<nil>"},
+		{"implicit empty body with parentheses", "function p/$ ()\n", "function p/$ ()\n", []string{"p/$"}, true, "<nil>"},
+		{"implicit empty body with more names", "function f p/$ echo hi\n", "function f p/$ echo hi\n", []string{"f", "p/$", "echo", "hi"}, false, "<nil>"},
 	} {
-		file, err := parser.Parse(strings.NewReader(source), "")
-		qt.Assert(t, qt.IsNil(err))
-		out := []*bytes.Buffer{&joined, &separated}[i]
-		qt.Assert(t, qt.IsNil(typedjson.Encode(out, file)))
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := parseContinuation(t, lang, tc.source)
+			decl := file.Stmts[0].Cmd.(*syntax.FuncDecl)
+			qt.Check(t, qt.IsTrue(decl.RsrvWord))
+			qt.Check(t, qt.Equals(decl.Parens, tc.parens))
+			qt.Check(t, qt.Equals(typeName(decl.Body.Cmd), tc.body))
+			names := decl.Names
+			if decl.Name != nil {
+				qt.Check(t, qt.IsNil(names))
+				names = []*syntax.Lit{decl.Name}
+			}
+			qt.Assert(t, qt.HasLen(names, len(tc.names)))
+			offset := len("function ")
+			for i, name := range names {
+				want := tc.names[i]
+				qt.Check(t, qt.Equals(name.Value, want))
+				offset += strings.Index(tc.source[offset:], want)
+				before := tc.source[:offset]
+				line := uint(strings.Count(before, "\n") + 1)
+				col := uint(offset - strings.LastIndexByte(before, '\n'))
+				qt.Check(t, qt.Equals(name.Pos(), syntax.NewPos(uint(offset), line, col)))
+				offset += len(want)
+				qt.Check(t, qt.Equals(name.End(), syntax.NewPos(uint(offset), line, col+uint(len(want)))))
+			}
+			if tc.name == "split header" {
+				body := decl.Body.Cmd.(*syntax.FuncDecl)
+				qt.Assert(t, qt.IsNotNil(body.Name))
+				qt.Check(t, qt.Equals(body.Name.Value, "p/$"))
+				qt.Check(t, qt.IsTrue(body.Parens))
+			}
+			if decl.Body.Cmd == nil {
+				qt.Check(t, qt.Equals(decl.Body.Pos().Offset(), uint(len(strings.TrimSuffix(tc.source, "\n")))))
+				qt.Check(t, qt.Equals(decl.Body.Pos(), decl.End()))
+			}
+			printed := formatContinuation(t, lang, file)
+			qt.Check(t, qt.Equals(printed, tc.want))
+			reparsed := parseContinuation(t, lang, printed)
+			qt.Check(t, qt.Equals(formatContinuation(t, lang, reparsed), printed))
+		})
 	}
-	qt.Check(t, qt.Equals(joined.String(), separated.String()))
+}
+
+func TestZshKeywordFunctionEmptyBeforeOperator(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	const source = "function f p/$&& true\n"
+	file := parseContinuation(t, lang, source)
+	operator := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	qt.Check(t, qt.Equals(operator.Op, syntax.AndStmt))
+	decl := operator.X.Cmd.(*syntax.FuncDecl)
+	qt.Check(t, qt.IsNil(decl.Body.Cmd))
+	qt.Check(t, qt.Equals(decl.End(), operator.OpPos))
+	printed := formatContinuation(t, lang, file)
+	qt.Check(t, qt.Equals(printed, "function f p/$ && true\n"))
+	qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
+}
+
+func TestZshKeywordFunctionEmptyBeforeCloser(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	for _, source := range []string{
+		"{ function f p/$ }\n",
+		"{ function f p/$}\n",
+		"{ function f p/$\n}\n",
+		"case x in x) function p/$;; esac\n",
+		"x=\"$(function p/$)\"\n",
+	} {
+		file := parseContinuation(t, lang, source)
+		var decl *syntax.FuncDecl
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if function, ok := node.(*syntax.FuncDecl); ok {
+				decl = function
+			}
+			return true
+		})
+		qt.Assert(t, qt.IsNotNil(decl), qt.Commentf("source %q", source))
+		qt.Check(t, qt.IsNil(decl.Body.Cmd))
+		qt.Check(t, qt.Equals(decl.End().Offset(), uint(strings.LastIndexByte(source, '$')+1)))
+		printed := formatContinuation(t, lang, file)
+		qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
+	}
 }
 
 func TestDollarContinuationPositionsAndFormatting(t *testing.T) {
