@@ -88,6 +88,17 @@ func commentSnapshot(reader io.Reader, fixture commentOracleCase) ([]byte, error
 		options = append(options, syntax.StopAt(fixture.StopAt))
 	}
 	file, parseError := syntax.NewParser(options...).Parse(reader, "comments.sh")
+	// The upstream fingerprints predate CloseEnd. These fixtures have simple
+	// nonempty closers whose end is also recorded on the body.
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if r, ok := node.(*syntax.Redirect); ok && r.ClosePos.IsValid() {
+			if r.Hdoc == nil || r.CloseEnd != r.Hdoc.End() {
+				return false
+			}
+			r.CloseEnd = syntax.Pos{}
+		}
+		return true
+	})
 	var tree bytes.Buffer
 	if err := typedjson.Encode(&tree, file); err != nil {
 		return nil, err

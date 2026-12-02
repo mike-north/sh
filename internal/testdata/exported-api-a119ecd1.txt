@@ -771,11 +771,14 @@ type RedirOperator token
 type Redirect struct {
 	OpPos    Pos
 	ClosePos Pos
+	CloseEnd Pos
 	Op       RedirOperator
 	N        *Lit
 	Word     *Word
 	Hdoc     *Word
-}
+
+}// contains filtered or unexported fields
+
 type Replace struct {
 	All        bool
 	Orig, With *Word

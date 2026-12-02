@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.14.7] - 2026-12-02
+
+- **cmd/shfmt**
+  - Preserve heredoc closers and partial body bytes when decoding saved JSON - mike-north/sh-ast#128
+- **syntax**
+  - Add `Redirect.CloseEnd` with the exclusive source position of a heredoc's closing word, including literal carriage returns - mike-north/sh-ast#131
+  - Preserve partial heredocs, Bash EOF diagnostics, and logical continuations when formatting - mike-north/sh-ast#128
+- **interp**
+  - Preserve the final newline of tab-stripping heredocs cut short at EOF or in backquotes - mike-north/sh-ast#128
+
 ## [3.14.6] - 2026-11-30
 
 - **syntax**

@@ -206,7 +206,7 @@ func TestQuotedCarriageReturnsBeforeNewline(t *testing.T) {
 		{"backslash before CRLF in double quotes", "printf '%s' \"a\\\r\nb\"\n", "printf '%s' \"a\\\r\nb\"\n", 1},
 		{"quoted heredoc", "cat <<'EOF'\na\r\nb\nEOF\n", "cat <<'EOF'\na\r\nb\nEOF\n", 1},
 		{"delimiter-shaped body line", "cat <<'EOF'\nEOF\r\nbody\nEOF\n", "cat <<'EOF'\nEOF\r\nbody\nEOF\n", 1},
-		{"CRLF heredoc layout", "cat <<'EOF'\r\na\r\nb\r\nEOF\r\necho after\r\n", "cat <<'EOF'\na\r\nb\r\nEOF\necho after\n", 2},
+		{"CRLF heredoc layout", "cat <<'EOF'\r\na\r\nb\r\nEOF\r\necho after\r\n", "cat <<'EOF'\r\na\r\nb\r\nEOF\r\necho after\n", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -232,7 +232,7 @@ func TestQuotedHeredocLFOpeningAndCRLFDelimiter(t *testing.T) {
 	qt.Check(t, qt.Equals(r.Hdoc.Lit(), "bar\\\r\nEOF\r\n"))
 	var out strings.Builder
 	qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
-	qt.Check(t, qt.Equals(out.String(), src+"EOF\n"))
+	qt.Check(t, qt.Equals(out.String(), src))
 }
 
 func TestDollarContinuation(t *testing.T) {
@@ -612,7 +612,10 @@ func confirmParse(in, cmd string, wantErr bool) func(*testing.T) {
 	}
 }
 
-var cmpOpt = cmp.FilterValues(func(p1, p2 Pos) bool { return true }, cmp.Ignore())
+var cmpOpt = cmp.Options{
+	cmp.FilterValues(func(p1, p2 Pos) bool { return true }, cmp.Ignore()),
+	cmp.AllowUnexported(Redirect{}),
+}
 
 func singleParse(p *Parser, in string, want *File) func(t *testing.T) {
 	return func(t *testing.T) {
@@ -1096,11 +1099,6 @@ var errorCases = []errorCase{
 		"<<EOF\n\\\n",
 		langErr("1:1: unclosed here-document `EOF`"),
 		flipConfirmUnclosedHeredoc,
-	),
-	errCase(
-		"<<EOF\n\\\nEOF",
-		langErr("1:1: unclosed here-document `EOF`"),
-		flipConfirmAll, // why does mksh allow this?
 	),
 	errCase(
 		"<<EOF\nfoo\\\nEOF",

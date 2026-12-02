@@ -5,6 +5,11 @@ package internal
 
 import "strings"
 
+// HeredocPartial lets typed JSON preserve whether the source had a closer
+// without exposing a new Go field. The interpreter also uses it to
+// distinguish partial bodies from old trees lacking closing positions.
+var HeredocPartial func(redirect any) *bool
+
 // HeredocLiteralNeedsNewline reports whether the last literal of a heredoc
 // without a recorded closing position needs a terminating newline.
 func HeredocLiteralNeedsNewline(value string, stripTabs bool, start, end uint) bool {

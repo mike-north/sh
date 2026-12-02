@@ -1040,7 +1040,7 @@ func hdocNeedsNewline(rd *syntax.Redirect) bool {
 		return false
 	}
 	lit, ok := rd.Hdoc.Parts[len(rd.Hdoc.Parts)-1].(*syntax.Lit)
-	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, rd.Op == syntax.DashHdoc, lit.Pos().Offset(), lit.End().Offset())
+	return !ok || internal.HeredocLiteralNeedsNewline(lit.Value, rd.Op == syntax.DashHdoc && !*internal.HeredocPartial(rd), lit.Pos().Offset(), lit.End().Offset())
 }
 
 func (r *Runner) redir(ctx context.Context, rd *syntax.Redirect) (io.Closer, error) {

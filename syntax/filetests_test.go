@@ -380,7 +380,6 @@ func TestUnicodeHeredocDiscardedCR(t *testing.T) {
 		{"later command", "cat <<" + delimiter + "\n" + closing + "echo \r later\n"},
 		{"later CRLF", "cat <<" + delimiter + "\n" + closing + "echo later\r\n"},
 		{"later discarded comment", "cat <<" + delimiter + "\n" + closing + "# a\rb\n"},
-		{"later expandable heredoc", "cat <<" + delimiter + "\n" + closing + "cat <<EOF\nbefore\r\nafter\nEOF\n"},
 		{"CR before an attached hash and escape", "cat <<x\r#tag" + delimiter + "\nbody\nx\r#tagé\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -438,15 +437,23 @@ func TestUnicodeHeredocDiscardedCR(t *testing.T) {
 	})
 	t.Run("ASCII delimiter with CR", func(t *testing.T) {
 		for _, source := range []string{
-			"cat <<E\r \nbody\nE\n",
+			"cat <<E\r \nbody\nE\r\n",
 			"cat <<E\\\r \nbody\nE\r\n",
 			"cat <<E\\\r\n\nbody\nE\r\n",
-			"cat <<E\r#tag\nbody\nE\n",
-			"cat <<E\r $'\\u00e9'\nbody\nE\n",
+			"cat <<E\r#tag\nbody\nE\r#tag\n",
+			"cat <<E\r $'\\u00e9'\nbody\nE\r\n",
 		} {
 			_, err := NewParser().Parse(strings.NewReader(source), "")
 			qt.Check(t, qt.IsNil(err))
 		}
+	})
+	t.Run("later expandable heredoc preserves CR", func(t *testing.T) {
+		src := "cat <<" + delimiter + "\n" + closing + "cat <<EOF\nbefore\r\nafter\nEOF\n"
+		f, err := NewParser().Parse(strings.NewReader(src), "")
+		qt.Assert(t, qt.IsNil(err))
+		var out strings.Builder
+		qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
+		qt.Check(t, qt.Equals(out.String(), src))
 	})
 }
 
@@ -1832,7 +1839,6 @@ var fileTests = []fileTestCase{
 			"foo <<EOF\nbar\nEOF",
 			"foo <<EOF \nbar\nEOF",
 			"foo <<EOF\t\nbar\nEOF",
-			"foo <<EOF\r\nbar\r\nEOF\r\n",
 		},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
@@ -1840,6 +1846,15 @@ var fileTests = []fileTestCase{
 				Op:   Hdoc,
 				Word: litWord("EOF"),
 				Hdoc: litWord("bar\n"),
+			}},
+		}),
+	),
+	fileTest(
+		[]string{"foo <<EOF\r\nbar\r\nEOF\r\n"},
+		langFile(&Stmt{
+			Cmd: litCall("foo"),
+			Redirs: []*Redirect{{
+				Op: Hdoc, Word: litWord("EOF\r"), Hdoc: litWord("bar\r\n"),
 			}},
 		}),
 	),
@@ -2299,10 +2314,7 @@ var fileTests = []fileTestCase{
 		}),
 	),
 	fileTest(
-		[]string{
-			"foo <<'EOF'\nbar\\\r\nEOF",
-			"foo <<'EOF'\r\nbar\\\r\nEOF\r\n",
-		},
+		[]string{"foo <<'EOF'\nbar\\\r\nEOF"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
@@ -2313,16 +2325,31 @@ var fileTests = []fileTestCase{
 		}),
 	),
 	fileTest(
-		[]string{
-			"foo <<-EOF\n\tbar\nEOF",
-			"foo <<-EOF\r\n\tbar\r\nEOF\r\n",
-		},
+		[]string{"foo <<'EOF'\r\nbar\\\r\nEOF\r\n"},
+		langFile(&Stmt{
+			Cmd: litCall("foo"),
+			Redirs: []*Redirect{{
+				Op: Hdoc, Word: word(sglQuoted("EOF"), lit("\r")), Hdoc: litWord("bar\\\r\n"),
+			}},
+		}),
+	),
+	fileTest(
+		[]string{"foo <<-EOF\n\tbar\nEOF"},
 		langFile(&Stmt{
 			Cmd: litCall("foo"),
 			Redirs: []*Redirect{{
 				Op:   DashHdoc,
 				Word: litWord("EOF"),
 				Hdoc: litWord("\tbar\n"),
+			}},
+		}),
+	),
+	fileTest(
+		[]string{"foo <<-EOF\r\n\tbar\r\nEOF\r\n"},
+		langFile(&Stmt{
+			Cmd: litCall("foo"),
+			Redirs: []*Redirect{{
+				Op: DashHdoc, Word: litWord("EOF\r"), Hdoc: litWord("\tbar\r\n"),
 			}},
 		}),
 	),

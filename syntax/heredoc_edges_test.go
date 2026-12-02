@@ -6,22 +6,50 @@ package syntax
 import (
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-quicktest/qt"
 )
 
 func TestHeredocPhysicalCloser(t *testing.T) {
 	t.Parallel()
-
-	// Bash ignores a NUL while matching the closing word. It still occupies
-	// a byte of the source, so adding len("EOF") to ClosePos falls short.
-	const src = "cat <<'EOF'\nE\x00OF\n"
-	f, err := NewParser().Parse(strings.NewReader(src), "")
-	qt.Assert(t, qt.IsNil(err))
-	r := f.Stmts[0].Redirs[0]
-	qt.Check(t, qt.IsNil(r.Hdoc))
-	qt.Check(t, qt.Equals(r.ClosePos, NewPos(12, 2, 1)))
-	qt.Check(t, qt.Equals(posAddCol(r.ClosePos, len("EOF")), NewPos(15, 2, 4)))
+	const shellVariants = LangBash | LangBats | LangPOSIX | LangMirBSDKorn | LangZsh
+	for _, tc := range []struct {
+		name, opener, body, physical string
+		lang                         LangVariant
+		startCol, endCol             uint
+	}{
+		{"plain", "<<EOF\n", "", "EOF", shellVariants, 1, 4},
+		{"tab stripping", "<<-'é'\n", "", "\t\té", shellVariants, 3, 5},
+		{"empty at EOF", "<<-''\n", "", "\t", shellVariants, 2, 2},
+		{"CRLF", "<<'EOF'\r\n", "EOF\n", "EOF\r", shellVariants, 1, 5},
+		{"bare CR before comment", "<<EOF\r # comment\n", "EOF\n", "EOF\r", shellVariants, 1, 5},
+		{"CR in quoted word", "<<-'EOF\r'\n", "\tEOF\n", "\tEOF\r", shellVariants, 2, 6},
+		{"CR in unquoted word", "<<-EOF\r\n", "\tEOF\n", "\tEOF\r", shellVariants, 2, 6},
+		// Adding len("EOF") to ClosePos falls short, and there is no Hdoc.
+		{"ignored NUL in closer", "<<'EOF'\n", "", "E\x00OF", shellVariants &^ LangZsh, 1, 5},
+		{"Zsh NUL as closer", "<<$'\\0'\n", "", "\x00", LangZsh, 1, 2},
+	} {
+		for lang := range tc.lang.bits() {
+			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+				t.Parallel()
+				prefix := "cat " + tc.opener + tc.body
+				src := prefix + tc.physical
+				if tc.name != "empty at EOF" {
+					src += "\n"
+				}
+				f, err := NewParser(Variant(lang)).Parse(iotest.OneByteReader(strings.NewReader(src)), "")
+				qt.Assert(t, qt.IsNil(err))
+				r := f.Stmts[0].Redirs[0]
+				if tc.body == "" && !strings.HasPrefix(tc.physical, "\t") {
+					qt.Check(t, qt.IsNil(r.Hdoc))
+				}
+				line := uint(1 + strings.Count(prefix, "\n"))
+				qt.Check(t, qt.Equals(r.ClosePos, NewPos(uint(len(prefix))+tc.startCol-1, line, tc.startCol)))
+				qt.Check(t, qt.Equals(r.CloseEnd, NewPos(uint(len(prefix+tc.physical)), line, tc.endCol)))
+			})
+		}
+	}
 }
 
 func TestHeredocEdgeFormatting(t *testing.T) {
@@ -30,60 +58,65 @@ func TestHeredocEdgeFormatting(t *testing.T) {
 		name      string
 		lang      LangVariant
 		src, want string
-		parseErr  string
-		printErr  string
-		second    string
 	}{
 		{
 			name: "bash warning", lang: LangBash,
-			src:  "cat <<'EOF'\nEOF\r\nlast",
-			want: "cat <<'EOF'\nEOF\r\nlast\nEOF\n",
+			src: "cat <<'EOF'\nEOF\r\nlast",
 		},
 		{
-			name: "partial backquote", lang: LangPOSIX,
-			src:  "printf '<%s>\\n' \"`wc -c <<-'EOF'\nEOF\r\nlast`\"\n",
-			want: "printf '<%s>\\n' \"$(\n\twc -c <<-'EOF'\n\t\tEOF\r\n\t\tlast\n\tEOF\n)\"\n",
+			name: "partial backquote", lang: LangBash | LangPOSIX | LangZsh,
+			src: "printf '<%s>\\n' \"`wc -c <<-'EOF'\nEOF\r\nlast`\"\n",
 		},
 		{
-			name: "partial backquote with a continuation", lang: LangBash,
+			name: "partial backquote with a continuation", lang: LangBash | LangPOSIX | LangZsh,
 			src:  "printf '<%s>\\n' \"`wc -c <<-'EOF'\nEOF\r\n\\\n\t`\"\n",
-			want: "printf '<%s>\\n' \"$(\n\twc -c <<-'EOF'\n\t\tEOF\r\n\tEOF\n)\"\n",
+			want: "printf '<%s>\\n' \"`wc -c <<-'EOF'\nEOF\r\n\t`\"\n",
 		},
 		{
 			name: "plain continuation", lang: LangAuto,
-			src:      "cat <<EOF\n\\\nEOF\nprintf 'after\\n'\n",
-			parseErr: "unclosed here-document",
+			src:  "cat <<EOF\n\\\nEOF\nprintf 'after\\n'\n",
+			want: "cat <<EOF\nEOF\n\nprintf 'after\\n'\n",
+		},
+		{
+			name: "plain continuation before an EOF closer", lang: LangAuto,
+			src:  "<<EOF\n\\\nEOF",
+			want: "<<EOF\nEOF\n",
+		},
+		{
+			name: "continued closing word", lang: LangBash | LangMirBSDKorn | LangZsh,
+			src:  "cat <<EOF\nE\\\nO\\\nF\nprintf 'after\\n'\n",
+			want: "cat <<EOF\nEOF\n\nprintf 'after\\n'\n",
+		},
+		{
+			name: "plain continuation followed by a body tab", lang: LangAuto,
+			src: "cat <<EOF\n\\\n\tEOF\nprintf 'data\\n'\nEOF\n",
 		},
 		{
 			name: "partial tab line after a NUL", lang: LangBash,
 			src:  "wc -c <<-'EOF'\nEOF\r\n\x00\t",
-			want: "wc -c <<-'EOF'\n\tEOF\r\nEOF\n",
+			want: "wc -c <<-'EOF'\nEOF\r\n\t",
 		},
 		{
 			name: "continued inner opener", lang: LangAuto,
-			src:      "cat <<-OUT\n$(cat <<\"E\\\nOF\"\nbody\nEOF\n)\nOUT\n",
-			printErr: "cannot reindent a multiline heredoc delimiter",
+			src:  "cat <<-OUT\n$(cat <<\"E\\\nOF\"\nbody\nEOF\n)\nOUT\n",
+			want: "cat <<-OUT\n\t$(\n\t\tcat <<\"EOF\"\nbody\nEOF\n\t)\nOUT\n",
 		},
 		{
 			name: "nested zsh continuation", lang: LangZsh,
-			src:    "cat <<-A\n$(cat <<-:\n\\\n\t:\n:\n)\nA\n",
-			want:   "cat <<-A\n\t$(\n\t\tcat <<-:\n\t\t\t:\n\t\t:\n\t)\nA\n",
-			second: "cat <<-A\n\t$(\n\t\tcat <<-:\n\t\t:\n\t\t:\n\t)\nA\n",
+			src:  "cat <<-A\n$(cat <<-:\n\\\n\t:\n:\n)\nA\n",
+			want: "cat <<-A\n\t$(\n\t\tcat <<-:\n\\\n\t:\n\t\t:\n\t)\nA\n",
 		},
 		{
-			name: "unclosed quoted dollar", lang: LangPOSIX | LangZsh,
-			src:      "cat <<\"\\$\"\nbody\n\\$\n",
-			parseErr: "unclosed here-document",
+			name: "unclosed quoted dollar", lang: LangBash | LangPOSIX | LangZsh,
+			src: "cat <<\"\\$\"\nbody\n\\$\n",
 		},
 		{
-			name: "unclosed ANSI NUL", lang: LangMirBSDKorn | LangZsh,
-			src:      "cat <<$'\\0'\nbody\n\\0\n",
-			parseErr: "unclosed here-document",
+			name: "unclosed ANSI NUL", lang: LangBash | LangMirBSDKorn | LangZsh,
+			src: "cat <<$'\\0'\nbody\n\\0\n",
 		},
 		{
 			name: "closed Zsh ANSI NUL", lang: LangZsh,
-			src:  "cat <<$'\\0'\nbody\n\x00\nprintf 'after\\n'\n",
-			want: "cat <<$'\\0'\nbody\n\nprintf 'after\\n'\n",
+			src: "cat <<$'\\0'\nbody\n\x00\nprintf 'after\\n'\n",
 		},
 	} {
 		langs := tc.lang
@@ -97,29 +130,18 @@ func TestHeredocEdgeFormatting(t *testing.T) {
 				printer := NewPrinter(printerVariant(lang))
 				format := func(src string) string {
 					f, err := parser.Parse(strings.NewReader(src), "")
-					if tc.parseErr != "" {
-						qt.Assert(t, qt.ErrorMatches(err, ".*"+tc.parseErr+".*"))
-						return ""
-					}
 					qt.Assert(t, qt.IsNil(err))
 					var out strings.Builder
-					err = printer.Print(&out, f)
-					if tc.printErr != "" {
-						qt.Assert(t, qt.ErrorMatches(err, ".*"+tc.printErr+".*"))
-						return ""
-					}
-					qt.Assert(t, qt.IsNil(err))
+					qt.Assert(t, qt.IsNil(printer.Print(&out, f)))
 					return out.String()
 				}
-				got := format(tc.src)
-				qt.Check(t, qt.Equals(got, tc.want))
-				if tc.parseErr == "" && tc.printErr == "" {
-					second := tc.second
-					if second == "" {
-						second = tc.want
-					}
-					qt.Check(t, qt.Equals(format(got), second))
+				want := tc.want
+				if want == "" {
+					want = tc.src
 				}
+				got := format(tc.src)
+				qt.Check(t, qt.Equals(got, want))
+				qt.Check(t, qt.Equals(format(got), got))
 			})
 		}
 	}
