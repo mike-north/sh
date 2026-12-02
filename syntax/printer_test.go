@@ -886,6 +886,48 @@ func parsePath(tb testing.TB, path string) *File {
 
 const canonicalPath = "canonical.sh"
 
+func TestPrintZshFuncDeclNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, source, auto, zsh string
+	}{
+		{"continued dollar", "f p/$\\\n\\\n()/end\n", "f p/$() /end\n", "f p/$ () /end\n"},
+		{"single dollar name", "p/$ () { :; }\n", "p/$() { :; }\n", "p/$ () { :; }\n"},
+		{"keyword dollar name", "function f p/$ () { :; }\n", "function f p/$() { :; }\n", "function f p/$ () { :; }\n"},
+		{"single equals name", "= () { :; }\n", "=() { :; }\n", "=() { :; }\n"},
+		{"multi-name equals", "f = () { :; }\n", "f =() { :; }\n", "f =() { :; }\n"},
+		{"keyword equals name", "function f = () { :; }\n", "function f =() { :; }\n", "function f =() { :; }\n"},
+		{"escaped tab", "f p/\\\t () { :; }\n", "f p/\\ () { :; }\n", "f p/\\ () { :; }\n"},
+		{"escaped vertical tab", "f p/\\\v () { :; }\n", "f p/\\ () { :; }\n", "f p/\\ () { :; }\n"},
+		{"escaped form feed", "f p/\\\f () { :; }\n", "f p/\\\n() { :; }\n", "f p/\\\n() { :; }\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(tc.source), "")
+			qt.Assert(t, qt.IsNil(err))
+			for _, lang := range []LangVariant{LangAuto, LangZsh} {
+				want := tc.auto
+				if lang == LangZsh {
+					want = tc.zsh
+				}
+				printed, err := strPrint(NewPrinter(printerVariant(lang)), file)
+				qt.Assert(t, qt.IsNil(err))
+				qt.Check(t, qt.Equals(printed, want), qt.Commentf("printer variant %s", lang))
+			}
+		})
+	}
+}
+
+func TestPrintZshFuncDeclKeywordNextLine(t *testing.T) {
+	t.Parallel()
+	const source = "function f p/$ () { :; }\n"
+	file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
+	qt.Assert(t, qt.IsNil(err))
+	printed, err := strPrint(NewPrinter(printerVariant(LangZsh), FunctionNextLine(true)), file)
+	qt.Assert(t, qt.IsNil(err))
+	qt.Check(t, qt.Equals(printed, "function f\np/$ ()\n{\n\t:\n}\n"))
+}
+
 func TestPrintMultiline(t *testing.T) {
 	t.Parallel()
 	prog := parsePath(t, canonicalPath)

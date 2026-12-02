@@ -1,0 +1,27 @@
+stdin source.zsh
+exec shfmt -ln=zsh
+cmp stdout formatted.zsh
+
+stdin source.zsh
+exec shfmt -ln=zsh --to-json
+cp stdout tree.json
+
+stdin tree.json
+exec shfmt -ln=zsh --from-json
+cmp stdout formatted.zsh
+
+stdin tree.json
+exec shfmt --from-json
+cmp stdout automatic.zsh
+
+-- source.zsh --
+f p/$\
+\
+()/end
+function f = () { :; }
+-- formatted.zsh --
+f p/$ () /end
+function f =() { :; }
+-- automatic.zsh --
+f p/$() /end
+function f =() { :; }
