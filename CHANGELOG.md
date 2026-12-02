@@ -3,7 +3,9 @@
 ## [3.14.8] - 2026-12-02
 
 - **syntax**
+  - Add `ArithmExp.RightEnd` for arithmetic expansion closers split by line continuations - mike-north/sh-ast#125
   - Preserve Zsh function names when formatting declarations and decoding typed JSON - mike-north/sh-ast#135
+  - Join continued arithmetic expansion delimiters and resolve command substitution fallbacks by shell dialect - mike-north/sh-ast#125
   - Parse raw trailing `$` in Zsh `function` names and distinguish continued headers from function bodies on a new line - mike-north/sh-ast#137
 
 ## [3.14.7] - 2026-12-02

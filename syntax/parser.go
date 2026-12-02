@@ -542,6 +542,13 @@ type Parser struct {
 	// lexer. Its command uses that outer word's lexical restrictions.
 	zshGroupStart Pos
 	zshGroup      bool
+	parens        *parenLookahead
+	parenStorage  *parenLookahead
+	probeRune     rune
+	probeZshTick  bool
+	parenScout    bool
+	parenDepth    int
+	mkshArithm    bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -630,6 +637,9 @@ const maxNesting = 10_000
 // or with restoring [Parser.openNodes] to its previous value.
 func (p *Parser) enterNode() {
 	p.openNodes++
+	if p.parenScout {
+		p.parenDepth = max(p.parenDepth, p.openNodes)
+	}
 	limit := maxNesting
 	if p.parseDepthLimit > 0 {
 		limit = p.parseDepthLimit
@@ -662,6 +672,11 @@ func (p *Parser) reset() {
 	p.paramExpKeepCR = false
 	p.zshParam = false
 	p.zshGroupStart, p.zshGroup = Pos{}, false
+	if p.parens != nil {
+		p.releaseParenLookahead()
+	}
+	p.parenScout, p.parenDepth = false, 0
+	p.mkshArithm = false
 	p.zshSubQuoted = false
 	p.zshSubscript = false
 	p.openNodes = 0
@@ -805,6 +820,7 @@ const (
 	paramExpArithm
 	// zshSubPattern is the pattern word after flags in a Zsh subscript.
 	zshSubPattern
+	parenProbe
 	// paramExpSlice is a slice like ${a:i:j}, which is always arithmetic.
 	paramExpSlice
 	paramExpRepl
@@ -1539,30 +1555,10 @@ func (p *Parser) wordPart() WordPart {
 		}
 	case dollDblParen, dollBrack:
 		p.ensureNoNested(p.pos)
-		left := p.tok
-		ar := &ArithmExp{Left: p.pos, Bracket: left == dollBrack}
-		old := p.preNested(arithmExpr)
-		p.next()
-		if p.got(hash) {
-			p.checkLang(ar.Pos(), LangMirBSDKorn, "unsigned expressions")
-			ar.Unsigned = true
+		if p.tok == dollDblParen && p.err == nil && p.lang != LangPOSIX {
+			return p.ambiguousParen()
 		}
-		ar.X = p.followArithm(left, ar.Left)
-		if ar.Bracket {
-			if p.tok != rightBrack {
-				if p.recoverError() {
-					ar.Right = recoveredPos
-					return ar
-				}
-				p.arithmMatchingErr(ar.Left, dollBrack, rightBrack)
-			}
-			p.postNested(old)
-			ar.Right = p.pos
-			p.next()
-		} else {
-			ar.Right = p.arithmEnd(dollDblParen, ar.Left, old)
-		}
-		return ar
+		return p.arithmExpansion()
 	case dollParen:
 		p.ensureNoNested(p.pos)
 		return p.cmdSubst()
@@ -1644,6 +1640,8 @@ func (p *Parser) wordPart() WordPart {
 		cs := &CmdSubst{Left: p.pos, Backquotes: true}
 		doubleQuoted := p.quote == dblQuotes && !p.zshSubQuoted
 		old := p.preNested(subCmdBckquo)
+		mkshArithm := p.mkshArithm
+		p.mkshArithm = false
 		p.openBquotes++
 		if doubleQuoted {
 			p.openBquoteDbls++
@@ -1655,6 +1653,7 @@ func (p *Parser) wordPart() WordPart {
 
 		p.next()
 		cs.Stmts, cs.Last = p.stmtList()
+		p.mkshArithm = mkshArithm
 		if p.tok == bckQuote && p.lastBquoteEsc < p.openBquotes-1 {
 			// e.g. found ` before the nested backquote \` was closed.
 			p.tok = _EOF
@@ -1727,7 +1726,57 @@ func (p *Parser) wordPart() WordPart {
 	}
 }
 
+func (p *Parser) arithmExpansion() *ArithmExp {
+	ar := p.arithmExpansionBody()
+	if !ar.Right.IsRecovered() {
+		p.next()
+	}
+	return ar
+}
+
+func (p *Parser) arithmExpansionBody() *ArithmExp {
+	left := p.tok
+	ar := &ArithmExp{Left: p.pos, Bracket: left == dollBrack}
+	if p.lang == LangMirBSDKorn && !ar.Bracket {
+		old := p.mkshArithm
+		p.mkshArithm = true
+		defer func() { p.mkshArithm = old }()
+	}
+	old := p.preNested(arithmExpr)
+	if !ar.Bracket && p.r == '(' {
+		p.rune()
+	}
+	p.next()
+	if p.got(hash) {
+		p.checkLang(ar.Pos(), LangMirBSDKorn, "unsigned expressions")
+		ar.Unsigned = true
+	}
+	ar.X = p.followArithm(left, ar.Left)
+	if ar.Bracket {
+		if p.tok != rightBrack {
+			if p.recoverError() {
+				ar.Right = recoveredPos
+				return ar
+			}
+			p.arithmMatchingErr(ar.Left, dollBrack, rightBrack)
+		}
+		p.postNested(old)
+		ar.Right = p.pos
+	} else {
+		ar.Right, ar.RightEnd = p.arithmClose(dollDblParen, ar.Left, old)
+	}
+	return ar
+}
+
 func (p *Parser) cmdSubst() *CmdSubst {
+	cs := p.cmdSubstBody()
+	if !cs.Right.IsRecovered() {
+		p.next()
+	}
+	return cs
+}
+
+func (p *Parser) cmdSubstBody() *CmdSubst {
 	cs := &CmdSubst{Left: p.pos}
 	old := p.preNested(subCmd)
 	p.zshGroup = p.zshGroupStart.IsValid() && p.zshGroupStart == cs.Left
@@ -1737,7 +1786,14 @@ func (p *Parser) cmdSubst() *CmdSubst {
 	p.next()
 	cs.Stmts, cs.Last = p.stmtList()
 	p.postNested(old)
-	cs.Right = p.matched(cs.Left, dollParen, rightParen)
+	cs.Right = p.pos
+	if p.tok != rightParen {
+		if p.recoverError() {
+			cs.Right = recoveredPos
+		} else {
+			p.matchingErr(cs.Left, dollParen, rightParen)
+		}
+	}
 	return cs
 }
 
@@ -2925,7 +2981,7 @@ func (p *Parser) arithmExpCmd(s *Stmt) {
 		ar.Unsigned = true
 	}
 	ar.X = p.followArithm(dblLeftParen, ar.Left)
-	ar.Right = p.arithmEnd(dblLeftParen, ar.Left, old)
+	ar.Right, _ = p.arithmEnd(dblLeftParen, ar.Left, old)
 	s.Cmd = ar
 }
 
@@ -3036,7 +3092,7 @@ func (p *Parser) loop(fpos Pos) Loop {
 			p.follow(p.pos, "expr", semicolon)
 		}
 		cl.Post = p.arithmExpr(false)
-		cl.Rparen = p.arithmEnd(dblLeftParen, cl.Lparen, old)
+		cl.Rparen, _ = p.arithmEnd(dblLeftParen, cl.Lparen, old)
 		p.got(semicolon)
 		p.got(_Newl)
 		return cl

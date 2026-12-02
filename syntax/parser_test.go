@@ -1354,7 +1354,8 @@ var errorCases = []errorCase{
 	),
 	errCase(
 		"echo $(((3))",
-		langErr("1:6: reached `)` without matching `$((` with `))`"),
+		langErr("1:6: reached `)` without matching `$((` with `))`", langBashLike|LangPOSIX),
+		langErr("1:6: reached EOF without matching `$(` with `)`", LangMirBSDKorn|LangZsh),
 	),
 	errCase(
 		"echo $((+))",
@@ -1367,11 +1368,6 @@ var errorCases = []errorCase{
 	errCase(
 		"echo $((a ; c))",
 		langErr("1:11: not a valid arithmetic operator: `;`"),
-	),
-	errCase(
-		"echo $((foo) )",
-		langErr("1:6: reached `)` without matching `$((` with `))`", LangBash|LangMirBSDKorn|LangZsh),
-		flipConfirmAll, // note that we don't backtrack
 	),
 	errCase(
 		"echo $((a *))",
@@ -1427,7 +1423,8 @@ var errorCases = []errorCase{
 	// ),
 	errCase(
 		"<<EOF\n$(()a",
-		langErr("2:1: `$((` must be followed by an expression"),
+		langErr("2:1: `$((` must be followed by an expression", langBashLike|LangPOSIX),
+		langErr("2:1: reached EOF without matching `$(` with `)`", LangMirBSDKorn|LangZsh),
 	),
 	errCase(
 		"<<EOF\n`))",
@@ -2197,11 +2194,6 @@ var errorCases = []errorCase{
 	errCase(
 		"foo=force_expansion; echo ${foo@'Q'}",
 		langErr("1:33: @ expansion operator requires a literal", LangBash),
-	),
-	errCase(
-		`echo $((echo a); (echo b))`,
-		langErr("1:14: not a valid arithmetic operator: `a`", LangBash|LangMirBSDKorn|LangZsh),
-		flipConfirmAll, // note that we don't backtrack
 	),
 	errCase(
 		`((echo a); (echo b))`,
