@@ -924,25 +924,8 @@
       "Out": "<abc>\n",
       "Stderr": ""
     },
-    "SHA256": "33e7decc9c731c56cfd28b19c493bc978e3424b04dcb5b78e4f1b559610b562d",
-    "Printed": "x=abc\nprintf '<%s>\\n' \"${x: -\\\n1}\"\n",
-    "ShellByPass": {
-      "1": {
-        "Exit": 0,
-        "Out": "<c>\n",
-        "Stderr": ""
-      },
-      "2": {
-        "Exit": 0,
-        "Out": "<c>\n",
-        "Stderr": ""
-      },
-      "3": {
-        "Exit": 0,
-        "Out": "<c>\n",
-        "Stderr": ""
-      }
-    }
+    "SHA256": "950c3d2ec9dfbdfaff78ee6c354aaefd4a13374801bcb7b6433597fcfdecfc50",
+    "Printed": "x=abc\nprintf '<%s>\\n' \"${x:-\\\n1}\"\n"
   },
   {
     "Name": "named-replacement-split-op",
@@ -1084,25 +1067,8 @@
       "Out": "<24>\n",
       "Stderr": ""
     },
-    "SHA256": "c71bd0fcf3f4c13d7d86ebadc7c12bef3f28517dc8ee0d0ab708fb5e99d274fd",
-    "Printed": "x=23\nprintf '<%s>\\n' $((${x: -\\\n1} + 1))\n",
-    "ShellByPass": {
-      "1": {
-        "Exit": 0,
-        "Out": "<4>\n",
-        "Stderr": ""
-      },
-      "2": {
-        "Exit": 0,
-        "Out": "<4>\n",
-        "Stderr": ""
-      },
-      "3": {
-        "Exit": 0,
-        "Out": "<4>\n",
-        "Stderr": ""
-      }
-    }
+    "SHA256": "2e926bffb02cf6b1bf41ec2db4597e4bc713379c6894cd6d82e33d6819f3f40e",
+    "Printed": "x=23\nprintf '<%s>\\n' $((${x:-\\\n1} + 1))\n"
   },
   {
     "Name": "named-bracket-operand-continuation",
@@ -1134,25 +1100,8 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "95da5c91a2e19a0e6c2c9adefcb0fd201d3b78733af7b67d56bd2ebe09b22559",
-    "Printed": "unset x\nprintf '<%s>\\n' \"${x: -\\\n1}\"\n",
-    "ShellByPass": {
-      "1": {
-        "Exit": 0,
-        "Out": "<>\n",
-        "Stderr": ""
-      },
-      "2": {
-        "Exit": 0,
-        "Out": "<>\n",
-        "Stderr": ""
-      },
-      "3": {
-        "Exit": 0,
-        "Out": "<>\n",
-        "Stderr": ""
-      }
-    }
+    "SHA256": "413f9ec21090d49ab0574f5d2f8d5e70d03a37fe15e5084763deb944fe323ba2",
+    "Printed": "unset x\nprintf '<%s>\\n' \"${x:-\\\n1}\"\n"
   },
   {
     "Name": "continued-special-param-end",

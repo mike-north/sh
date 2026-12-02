@@ -241,6 +241,9 @@ func TestZshContinuationInColonOperator(t *testing.T) {
 		file := parseContinuation(t, lang, src)
 		arg := file.Stmts[1].Cmd.(*syntax.CallExpr).Args[2].Parts[0].(*syntax.DblQuoted)
 		param := arg.Parts[0].(*syntax.ParamExp)
-		qt.Check(t, qt.IsNotNil(param.Slice))
+		qt.Assert(t, qt.IsNotNil(param.Exp))
+		qt.Check(t, qt.Equals(param.Exp.Op, syntax.DefaultUnsetOrNull))
+		printed := formatContinuation(t, lang, file)
+		qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 	}
 }

@@ -1913,7 +1913,8 @@ func (p *Parser) paramExp() *ParamExp {
 	}
 	tokRune := p.r
 	p.pos = p.nextPos()
-	p.tok = p.paramTokenJoining(p.r, !zshBraced)
+	// A continued colon operator must still be distinguished from a slice.
+	p.tok = p.paramTokenJoining(p.r, !zshBraced || p.r == ':')
 	if p.tok == rightBrace {
 		pe.Rbrace = p.pos
 		restore()
