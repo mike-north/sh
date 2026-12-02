@@ -892,6 +892,8 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 		name, source, want string
 	}{
 		{"continued dollar", "f p/$\\\n\\\n()/end\n", "f p/$ () /end\n"},
+		{"quoted name", "\"foo\"(){ :; }\n", "\"foo\"() { :; }\n"},
+		{"quoted keyword name", "function \"foo\"(){}\n", "function \"foo\"() { }\n"},
 		{"single dollar name", "p/$ () { :; }\n", ""},
 		{"keyword dollar name", "function f p/$ () { :; }\n", ""},
 		{"keyword raw dollar without parentheses", "function f p/$ { :; }\n", ""},

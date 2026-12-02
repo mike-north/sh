@@ -100,6 +100,13 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 				fields = append(fields, reflect.StructField{Name: "HdocZsh", Type: reflect.TypeFor[bool]()})
 			}
 		}
+		var nameWords reflect.Value
+		if decl, ok := reflect.TypeAssert[*syntax.FuncDecl](val.Addr()); ok {
+			nameWords = reflect.ValueOf(internal.FuncDeclNameWords(decl)).Elem()
+			if nameWords.Len() > 0 {
+				fields = append(fields, reflect.StructField{Name: "NameWords", Type: anyType})
+			}
+		}
 		encTyp := reflect.StructOf(fields)
 		enc := reflect.New(encTyp).Elem()
 
@@ -116,6 +123,9 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 				continue
 			}
 			fval := val.FieldByName(ftyp.Name)
+			if ftyp.Name == "NameWords" {
+				fval = nameWords
+			}
 			if ftyp.Type == exportedPosType {
 				encodePos(enc.Field(i), fval.Interface().(syntax.Pos))
 			} else {
@@ -137,7 +147,9 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 		for i := range n {
 			elem := val.Index(i)
 			encElem, _ := encodeValue(elem)
-			enc.Index(i).Set(encElem)
+			if encElem.IsValid() {
+				enc.Index(i).Set(encElem)
+			}
 		}
 		return enc, ""
 	case reflect.Bool:
@@ -389,6 +401,17 @@ func decodeValue(val reflect.Value, enc any) error {
 			return fmt.Errorf("cannot decode JSON object into %s", typ)
 		}
 		for name, fv := range enc {
+			if name == "NameWords" {
+				decl, ok := reflect.TypeAssert[*syntax.FuncDecl](val.Addr())
+				if !ok {
+					return fmt.Errorf("cannot decode %s for %s", name, val.Type())
+				}
+				words := reflect.ValueOf(internal.FuncDeclNameWords(decl)).Elem()
+				if err := decodeValue(words, fv); err != nil {
+					return err
+				}
+				continue
+			}
 			if name == "HdocPartial" || name == "HdocZsh" {
 				redirect, isRedirect := reflect.TypeAssert[*syntax.Redirect](val.Addr())
 				enabled, isBool := fv.(bool)

@@ -615,6 +615,7 @@ func confirmParse(in, cmd string, wantErr bool) func(*testing.T) {
 var cmpOpt = cmp.Options{
 	cmp.FilterValues(func(p1, p2 Pos) bool { return true }, cmp.Ignore()),
 	cmp.AllowUnexported(Redirect{}),
+	cmp.AllowUnexported(FuncDecl{}),
 }
 
 func singleParse(p *Parser, in string, want *File) func(t *testing.T) {
@@ -887,12 +888,13 @@ var errorCases = []errorCase{
 	),
 	errCase(
 		`"foo"(){ :; }`,
-		langErr("1:1: invalid func name"),
+		langErr("1:1: invalid func name", langResolvedVariants&^LangZsh),
 		flipConfirm(LangMirBSDKorn), // TODO: support non-literal func names
 	),
 	errCase(
 		`foo$bar(){ :; }`,
 		langErr("1:1: invalid func name"),
+		flipConfirm(LangZsh), // #IGNORE dynamic Zsh function names need expansion
 	),
 	errCase(
 		"{",
@@ -1696,6 +1698,7 @@ var errorCases = []errorCase{
 	errCase(
 		`""()`,
 		langErr("1:1: invalid func name"),
+		langErr("1:1: `foo()` must be followed by a statement", LangZsh),
 		flipConfirm(LangMirBSDKorn), // TODO: support non-literal func names, even empty ones?
 	),
 	errCase(
@@ -1995,7 +1998,6 @@ var errorCases = []errorCase{
 	errCase(
 		`function "foo"(){}`,
 		langErr("1:1: `function` must be followed by a name", LangBash|LangMirBSDKorn),
-		langErr("1:10: invalid func name", LangZsh),
 	),
 	errCase(
 		"function foo()",

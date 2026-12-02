@@ -540,15 +540,16 @@ type Parser struct {
 	zshParam     bool
 	// A continued Zsh dollar can leave the opening parentheses to the word
 	// lexer. Its command uses that outer word's lexical restrictions.
-	zshGroupStart Pos
-	zshGroup      bool
-	parens        *parenLookahead
-	parenStorage  *parenLookahead
-	probeRune     rune
-	probeZshTick  bool
-	parenScout    bool
-	parenDepth    int
-	mkshArithm    bool
+	zshGroupStart  Pos
+	zshGroup       bool
+	zshGroupQuoted bool // continuations were removed from a parenthesized word's double quotes
+	parens         *parenLookahead
+	parenStorage   *parenLookahead
+	probeRune      rune
+	probeZshTick   bool
+	parenScout     bool
+	parenDepth     int
+	mkshArithm     bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -671,7 +672,7 @@ func (p *Parser) reset() {
 	p.quote, p.forbidNested = noState, false
 	p.paramExpKeepCR = false
 	p.zshParam = false
-	p.zshGroupStart, p.zshGroup = Pos{}, false
+	p.zshGroupStart, p.zshGroup, p.zshGroupQuoted = Pos{}, false, false
 	if p.parens != nil {
 		p.releaseParenLookahead()
 	}
@@ -837,16 +838,20 @@ const (
 )
 
 type saveState struct {
-	quote       quoteState
-	buriedHdocs int
-	zshGroup    bool
+	quote          quoteState
+	buriedHdocs    int
+	zshGroup       bool
+	zshGroupQuoted bool
 }
 
 func (p *Parser) preNested(quote quoteState) (s saveState) {
 	s.quote, s.buriedHdocs = p.quote, p.buriedHdocs
-	s.zshGroup = p.zshGroup
+	s.zshGroup, s.zshGroupQuoted = p.zshGroup, p.zshGroupQuoted
 	switch quote {
-	case subCmd, subCmdBckquo, subCmdBraces, arithmExpr:
+	case subCmd, subCmdBckquo, subCmdBraces:
+		p.zshGroupQuoted = false
+		fallthrough
+	case arithmExpr:
 		p.zshGroup = false
 	}
 	p.buriedHdocs, p.quote = len(p.heredocs), quote
@@ -855,12 +860,15 @@ func (p *Parser) preNested(quote quoteState) (s saveState) {
 
 func (p *Parser) postNested(s saveState) {
 	p.quote, p.buriedHdocs = s.quote, s.buriedHdocs
-	p.zshGroup = s.zshGroup
+	p.zshGroup, p.zshGroupQuoted = s.zshGroup, s.zshGroupQuoted
 }
 
 func init() {
 	internal.RedirectHeredocInfo = func(redirect any) *internal.HeredocInfo {
 		return &redirect.(*Redirect).hdocInfo
+	}
+	internal.FuncDeclNameWords = func(decl any) any {
+		return &decl.(*FuncDecl).nameWords
 	}
 }
 
@@ -1067,7 +1075,6 @@ func (p *Parser) doHeredocs() {
 				}
 			}
 			allowEOF := nonASCIIUnicode ||
-				p.lang == LangMirBSDKorn && len(stop) == 0 && len(legacy) != 0 ||
 				r.hdocInfo&internal.HeredocZsh != 0 && bytes.IndexByte(stop, 0) < 0
 			if bytes.Equal(stop, legacy) || p.lang == LangMirBSDKorn {
 				legacy = nil
@@ -1807,14 +1814,17 @@ func (p *Parser) dblQuoted() *DblQuoted {
 	q := &alloc.quoted
 	old := p.quote
 	oldSubQuoted := p.zshSubQuoted
+	oldGroupQuoted := p.zshGroupQuoted
 	// Within a subscript's own double quotes, Zsh leaves an escaped
 	// double quote in the backquoted command for that command to parse.
 	p.zshSubQuoted = old == zshSubPattern
+	p.zshGroupQuoted = oldGroupQuoted || p.zshGroup
 	p.quote = dblQuotes
 	p.next()
 	q.Parts = p.wordParts(alloc.parts[:0])
 	p.quote = old
 	p.zshSubQuoted = oldSubQuoted
+	p.zshGroupQuoted = oldGroupQuoted
 	q.Right = p.pos
 	if !p.got(dblQuote) {
 		if p.recoverError() {
@@ -2000,7 +2010,7 @@ func (p *Parser) paramExp() *ParamExp {
 		pe.Param = p.singleRuneLit(pos, string(r))
 	}
 	if pe.Param == nil {
-		if pe = p.paramExpParameter(pe, lengthPos); pe == nil {
+		if pe = p.paramExpParameter(pe, lengthPos, old == dblQuotes); pe == nil {
 			restore()
 			return nil // just "$"
 		}
@@ -2228,9 +2238,9 @@ func (p *Parser) shortParamNameStart() bool {
 	return false
 }
 
-func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
+func (p *Parser) nestedParameterStart(pe *ParamExp, doubleQuoted bool) (left token, quotePos, dollarPos Pos) {
 	if pe.Short {
-		return illegalTok, Pos{}
+		return illegalTok, Pos{}, Pos{}
 	}
 	if p.r == '"' {
 		quotePos = p.nextPos()
@@ -2241,46 +2251,69 @@ func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
 	}
 	if p.r != '$' {
 		if quotePos.IsValid() {
-			return dollar, quotePos
+			return dollar, quotePos, Pos{}
 		}
-		return illegalTok, Pos{}
+		return illegalTok, Pos{}, Pos{}
 	}
-	switch p1 := p.peek(); p1 {
-	case '{', '(', '[':
-		if p1 == '[' && (!p.zshParam || !pe.Length) {
-			break
-		}
-		p.pos = p.nextPos()
-		p.checkLang(p.pos, LangZsh, "nested parameter expansions")
-		if p.err != nil {
-			return illegalTok, Pos{} // xxx given that we overwrite p.tok below
-		}
-		p.rune()
-		p.rune()
-		switch p1 {
-		case '{':
-			left = dollBrace
-		case '[':
-			left = dollBrack
-		case '(':
-			if p.r == '(' {
-				p.rune()
-				left = dollDblParen
-			} else {
-				left = dollParen
+	opener := rune(p.peek())
+	multiple := false
+	if p.zshParam && !quotePos.IsValid() && opener == '\\' {
+		// Consume the dollar once, even when it turns out to be the
+		// special parameter rather than the start of a nested expansion.
+		dollarPos = p.nextPos()
+		opener = p.rune()
+		if opener == escNewl {
+			opener = p.rune()
+			multiple = opener == escNewl
+			opener = p.skipEscNewl()
+			if doubleQuoted && !p.zshGroupQuoted && opener != '[' {
+				return illegalTok, quotePos, dollarPos
 			}
 		}
 	}
-	return left, quotePos
+	switch opener {
+	case '{', '(', '[':
+		if opener == '[' && (!p.zshParam || !pe.Length) {
+			break
+		}
+		p.pos = p.nextPos()
+		if dollarPos.IsValid() {
+			p.pos = dollarPos
+		}
+		p.checkLang(p.pos, LangZsh, "nested parameter expansions")
+		if p.err != nil {
+			return illegalTok, Pos{}, Pos{} // xxx given that we overwrite p.tok below
+		}
+		if !dollarPos.IsValid() {
+			p.rune()
+		}
+		switch opener {
+		case '{':
+			p.rune()
+			p.skipEscNewl()
+			left = dollBrace
+		case '[':
+			p.rune()
+			left = dollBrack
+		case '(':
+			if multiple && !doubleQuoted && !p.zshGroupQuoted {
+				p.zshGroupStart = p.pos
+				p.rune()
+				left = dollParen
+			} else {
+				left = p.dollarParen()
+			}
+		}
+	}
+	return left, quotePos, dollarPos
 }
 
-func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
+func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos, doubleQuoted bool) *ParamExp {
 	// Check for Zsh nested parameter expressions like ${(f)"$(foo)"}.
-	if left, quotePos := p.nestedParameterStart(pe); left != illegalTok {
+	if left, quotePos, dollarPos := p.nestedParameterStart(pe, doubleQuoted); left != illegalTok {
 		var wp WordPart
 		switch p.tok = left; p.tok {
 		case dollBrace: // ${#${nested parameter}}
-			p.tok = dollBrace
 			p.enterNode()
 			wp = p.paramExp()
 			p.leaveNode()
@@ -2311,6 +2344,9 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 		} else {
 			pe.NestedParam = wp
 		}
+		return pe
+	} else if dollarPos.IsValid() {
+		pe.Param = p.singleRuneLit(dollarPos, "$")
 		return pe
 	}
 	// The parameter name itself, like $foo or $?.
@@ -2863,6 +2899,10 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool, prefix ...*Lit) *Stmt {
 		// In zsh, ( after a word is a glob qualifier unless followed
 		// immediately by ), which is the func declaration syntax.
 		if p.tok == leftParen && (!p.lang.in(LangZsh) || p.r == ')') {
+			if p.lang == LangZsh && strings.ContainsRune(name.Value, '\\') &&
+				p.zshBareFuncDecl(s, []*Word{p.wordOne(name)}) {
+				break
+			}
 			p.next()
 			p.follow(name.ValuePos, "foo(", rightParen)
 			if p.lang.in(LangPOSIX) && !ValidName(name.Value) {
@@ -2889,7 +2929,7 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool, prefix ...*Lit) *Stmt {
 			break
 		}
 		w := p.wordAnyNumber()
-		if p.tok == leftParen && (!p.lang.in(LangZsh) || w.Lit() == "") {
+		if p.tok == leftParen && !p.lang.in(LangZsh) {
 			p.next()
 			p.posErr(w.Pos(), "invalid func name")
 		}
@@ -3650,17 +3690,11 @@ loop:
 				break
 			}
 			if p.lang == LangZsh && len(ce.Args) > 0 && len(ce.Assigns) == 0 && len(s.Redirs) == 0 {
-				names := make([]*Lit, 0, len(ce.Args))
-				for _, word := range ce.Args {
-					if name := word.Lit(); name != "" {
-						names = append(names, &Lit{Value: name, ValuePos: word.Pos(), ValueEnd: word.End()})
-					}
-				}
-				if len(names) == len(ce.Args) {
-					p.next()
-					p.follow(names[0].Pos(), "foo(", rightParen)
-					p.funcDecl(s, names[0].Pos(), false, true, nil, nil, names...)
+				if p.zshBareFuncDecl(s, ce.Args) {
 					return
+				}
+				if len(ce.Args) == 1 {
+					p.posErr(ce.Args[0].Pos(), "invalid func name")
 				}
 			}
 			p.unexpectedInCallExpr(ce)
@@ -3689,11 +3723,93 @@ loop:
 	s.Cmd = ce
 }
 
-func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHeaderEnd *Pos, bodyPrefix []*Lit, names ...*Lit) {
+// zshFuncNameValue removes shell quoting from a static Zsh function name.
+// Dynamic names require expansion and cannot be represented by a Lit.
+func zshFuncNameValue(word *Word) (string, bool) {
+	if len(word.Parts) == 0 {
+		return "", false
+	}
+	literal := word.Lit()
+	if literal != "" && !strings.ContainsRune(literal, '\\') {
+		return literal, true
+	}
+	var value []byte
+	flags := heredocWordFlags{zsh: true}
+	for i, part := range word.Parts {
+		if lit, ok := part.(*Lit); ok && literal == "" && zshFuncNameNeedsExpansion(lit.Value, i == 0) {
+			// Quote removal alone cannot resolve a newly accepted name
+			// if an unquoted fragment still requires shell expansion.
+			return "", false
+		}
+		var err error
+		value, _, err = unquotedWordPart(value, part, false, &flags)
+		if err != nil {
+			return "", false
+		}
+	}
+	return string(value), utf8.Valid(value)
+}
+
+func zshFuncNameNeedsExpansion(value string, first bool) bool {
+	if first && len(value) > 0 && (value[0] == '~' || value[0] == '=') {
+		return true
+	}
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\\':
+			i++
+		case '*', '?', '[', '<', '(', '{':
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Parser) zshBareFuncDecl(s *Stmt, words []*Word) bool {
+	names := make([]*Lit, 0, len(words))
+	var nameWords []*Word
+	for i, word := range words {
+		value, ok := zshFuncNameValue(word)
+		if !ok {
+			return false
+		}
+		names = append(names, &Lit{Value: value, ValuePos: word.Pos(), ValueEnd: word.End()})
+		if raw := word.Lit(); raw == "" || raw != value {
+			if nameWords == nil {
+				nameWords = make([]*Word, len(words))
+			}
+			nameWords[i] = word
+		}
+	}
+	p.next()
+	p.follow(names[0].Pos(), "foo(", rightParen)
+	fd := p.funcDecl(s, names[0].Pos(), false, true, nil, nil, names...)
+	fd.nameWords = nameWords
+	return true
+}
+
+func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHeaderEnd *Pos, bodyPrefix []*Lit, names ...*Lit) *FuncDecl {
 	fd := &FuncDecl{
 		Position: pos,
 		RsrvWord: long,
 		Parens:   withParens,
+	}
+	if long && p.lang == LangZsh {
+		for i, name := range names {
+			if !strings.ContainsRune(name.Value, '\\') {
+				continue
+			}
+			word := p.wordOne(name)
+			if value, ok := zshFuncNameValue(word); ok && value != name.Value {
+				if fd.nameWords == nil {
+					fd.nameWords = make([]*Word, len(names))
+				}
+				fd.nameWords[i] = word
+				decoded := *name
+				decoded.Value = value
+				names[i] = &decoded
+			}
+		}
 	}
 	moreNameParts := long && p.lang == LangZsh && p.zshFuncHasMoreWordParts(withParens)
 	if rawDollarHeaderEnd != nil {
@@ -3722,6 +3838,12 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 		if nested, ok := fd.Body.Cmd.(*FuncDecl); ok && !nested.RsrvWord && len(fd.Body.Redirs) == 0 {
 			// The fallback recognized a bare declaration on the same
 			// logical line. Its literal names belong to this header.
+			if nested.nameWords != nil {
+				if fd.nameWords == nil {
+					fd.nameWords = make([]*Word, len(names))
+				}
+				fd.nameWords = append(fd.nameWords, nested.nameWords...)
+			}
 			if nested.Name != nil {
 				names = append(names, nested.Name)
 			} else {
@@ -3736,6 +3858,7 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 		fd.Names = names
 	}
 	s.Cmd = fd
+	return fd
 }
 
 func (p *Parser) zshFuncEmptyBody() bool {

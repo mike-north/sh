@@ -1722,19 +1722,25 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			escapes = p.cols.Writer // escape markers take no space in a name
 		}
 		var lastName *Lit
+		var lastLiteral string
 		dollarName := false
-		for _, name := range names {
+		for i, name := range names {
 			p.spacePad(Pos{})
-			p.writeLitWithEscapes(name.Value, escapes)
+			lastLiteral = name.Value
+			if i < len(cmd.nameWords) && cmd.nameWords[i] != nil {
+				lastLiteral = p.zshFuncName(name, cmd.nameWords[i], escapes)
+			} else {
+				p.writeLitWithEscapes(name.Value, escapes)
+			}
 			p.wantSpace = spaceRequired
 			lastName = name
-			if prefix, ok := strings.CutSuffix(name.Value, "$"); ok {
+			if prefix, ok := strings.CutSuffix(lastLiteral, "$"); ok {
 				backslashes := len(prefix) - len(strings.TrimRight(prefix, `\`))
 				dollarName = dollarName || backslashes%2 == 0
 			}
 		}
 		if !cmd.RsrvWord || cmd.Parens {
-			if lastName != nil && (strings.HasSuffix(lastName.Value, "$") || lastName.Value == "=") {
+			if strings.HasSuffix(lastLiteral, "$") || lastLiteral == "=" {
 				// A Zsh tree can reach the printer without dialect information.
 				// Keep () separate from a possible substitution opener.
 				p.space()
@@ -1880,6 +1886,35 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		panic(fmt.Sprintf("syntax.Printer: unexpected node type %T", cmd))
 	}
 	return startRedirs
+}
+
+// zshFuncName writes the source quotation for a static name. It returns the
+// trailing unquoted literal fragment for the declaration boundary checks.
+func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
+	if value, ok := zshFuncNameValue(word); !ok || value != name.Value {
+		spelling, err := Quote(name.Value, LangZsh)
+		if err != nil && p.err == nil {
+			p.err = err
+		}
+		p.writeLitWithEscapes(spelling, escapes)
+		return spelling
+	}
+	savedSingleLine := p.singleLine
+	p.singleLine = true
+	p.advanceLine(word.Pos().Line())
+	var lastLiteral string
+	for _, part := range word.Parts {
+		if lit, ok := part.(*Lit); ok {
+			lastLiteral = lit.Value
+			p.writeLitWithEscapes(lit.Value, escapes)
+		} else {
+			lastLiteral = ""
+			p.wordPart(part, nil)
+		}
+		p.advanceLine(part.End().Line())
+	}
+	p.singleLine = savedSingleLine
+	return lastLiteral
 }
 
 // zshFuncBodyStartsWithDollarName recognizes a call whose leading word

@@ -850,7 +850,9 @@ func (p *Parser) dqToken(r rune) token {
 }
 
 func (p *Parser) zshDoubleQuoted() bool {
-	return p.lang.in(LangZsh) && !p.zshParam && p.quote == dblQuotes
+	// A parenthesized word is read once before it runs as a command,
+	// removing continuations before its double quotes are lexed again.
+	return p.lang.in(LangZsh) && !p.zshParam && !p.zshGroupQuoted && p.quote == dblQuotes
 }
 
 func (p *Parser) dollarToken(quoted bool) token {
@@ -879,7 +881,7 @@ func (p *Parser) dollarToken(quoted bool) token {
 				return p.tok
 			}
 		}
-		if multiple && r == '(' && !quoted && p.lang == LangZsh && !p.forbidNested {
+		if multiple && r == '(' && !quoted && p.lang == LangZsh && !p.forbidNested && !p.zshGroupQuoted {
 			// Zsh consumes only the first continuation while looking for
 			// an expansion opener. The remaining continuation leaves the
 			// parentheses to word lexing. Empty () can define functions;
@@ -916,21 +918,27 @@ func (p *Parser) dollarToken(quoted bool) token {
 			return dollBrack
 		}
 	case '(':
-		r := p.rune()
-		if r == escNewl {
-			if p.lang == LangZsh {
-				// Zsh considers at most one continuation at this site.
-				r = p.rune()
-			} else {
-				r = p.skipEscNewl()
-			}
-		}
-		if r == '(' {
-			return dollDblParen
-		}
-		return dollParen
+		return p.dollarParen()
 	}
 	return dollar
+}
+
+// dollarParen consumes the first opening parenthesis and leaves any second
+// one for the ambiguity probe and the chosen grammar.
+func (p *Parser) dollarParen() token {
+	r := p.rune()
+	if r == escNewl {
+		if p.lang == LangZsh && !p.zshGroupQuoted {
+			// Ordinary Zsh lexing considers at most one continuation here.
+			r = p.rune()
+		} else {
+			r = p.skipEscNewl()
+		}
+	}
+	if r == '(' {
+		return dollDblParen
+	}
+	return dollParen
 }
 
 func (p *Parser) paramToken(r rune) token {
@@ -1697,6 +1705,12 @@ func (p *Parser) quotedHdocWord(legacy []byte, allowEOF bool) (body *Word, allow
 		if allowUnclosed && r == '`' {
 			break
 		}
+	}
+	if p.lang == LangMirBSDKorn {
+		// An empty delimiter can match mksh's implicit empty line at EOF.
+		// A truncated body line (or opener) leaves no such line.
+		allowUnclosed = len(stop) == 0 && r == runeEOF &&
+			(p.lineStart || bytes.HasSuffix(p.litBs, []byte{'\n'}))
 	}
 	if !allowUnclosed {
 		p.litBs = nil

@@ -20,6 +20,7 @@ type parenKey struct {
 	backquotes, dblBq int
 	quoted, zshParam  bool
 	zshSubscript      bool
+	zshGroupQuoted    bool
 	heredoc           bool
 }
 
@@ -134,8 +135,9 @@ func (p *Parser) parenKey() parenKey {
 	return parenKey{
 		offset: p.parenOffset(), backquotes: p.openBquotes, dblBq: p.openBquoteDbls,
 		quoted: p.quote == dblQuotes || p.paramExpKeepCR, zshParam: p.zshParam,
-		zshSubscript: p.zshSubscript,
-		heredoc:      p.quote&(hdocBody|hdocBodyTabs) != 0,
+		zshSubscript:   p.zshSubscript,
+		zshGroupQuoted: p.zshGroupQuoted,
+		heredoc:        p.quote&(hdocBody|hdocBodyTabs) != 0,
 	}
 }
 
@@ -289,8 +291,9 @@ func (p *Parser) resolveParen() parenPlan {
 		openBquotes: p.openBquotes, openBquoteDbls: p.openBquoteDbls,
 		paramExpKeepCR: p.paramExpKeepCR, zshParam: p.zshParam,
 		zshSubscript: p.zshSubscript, zshSubQuoted: p.zshSubQuoted,
-		parenScout: true,
-		mkshArithm: p.mkshArithm,
+		zshGroupQuoted: p.zshGroupQuoted,
+		parenScout:     true,
+		mkshArithm:     p.mkshArithm,
 	}
 	probe.curComs = &probe.accComs
 	p.parenCursor().restore(&probe)
@@ -428,7 +431,7 @@ func (p *Parser) scanParen(comments, heredoc bool) (result parenScan) {
 			}
 			if !result.right.IsValid() {
 				result.right = pos
-				if p.lang != LangZsh || heredoc {
+				if p.lang != LangZsh || heredoc || p.zshGroupQuoted {
 					p.skipEscNewl()
 				}
 				if p.r == ')' {
