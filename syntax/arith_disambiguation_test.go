@@ -66,7 +66,7 @@ func TestAmbiguousArithmeticRejections(t *testing.T) {
 func TestNestedFallbackKeepsComments(t *testing.T) {
 	t.Parallel()
 	const src = "echo $(( $((printf 1); printf 2 # kept\n) + 0 ))"
-	for lang := range (langBashLike | LangMirBSDKorn | LangZsh).bits() {
+	for lang := range (langBashLike | LangZsh).bits() {
 		t.Run(lang.String(), func(t *testing.T) {
 			p := NewParser(Variant(lang), KeepComments(true))
 			f, err := p.Parse(iotest.OneByteReader(newStrictReader(src)), "")
@@ -75,6 +75,26 @@ func TestNestedFallbackKeepsComments(t *testing.T) {
 			qt.Assert(t, qt.IsNil(err))
 			qt.Check(t, qt.IsTrue(strings.Contains(printed, "# kept")))
 		})
+	}
+}
+
+func TestMkshArithmeticFallbackContext(t *testing.T) {
+	t.Parallel()
+	const cmd = `"$((printf 1); printf 2)"`
+	p := NewParser(Variant(LangMirBSDKorn))
+	for _, src := range []string{
+		"echo $(( $((printf 1); printf 2) + 0 ))",
+		"echo $(( $(echo " + cmd + ") + 0 ))",
+	} {
+		_, err := p.Parse(newStrictReader(src), "")
+		qt.Check(t, qt.IsNotNil(err))
+	}
+	for _, src := range []string{
+		"echo " + cmd,
+		"echo $(( `echo " + cmd + "` + 0 ))",
+	} {
+		_, err := p.Parse(newStrictReader(src), "")
+		qt.Check(t, qt.IsNil(err))
 	}
 }
 

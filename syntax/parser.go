@@ -541,6 +541,7 @@ type Parser struct {
 	probeZshTick  bool
 	parenScout    bool
 	parenDepth    int
+	mkshArithm    bool
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -667,6 +668,7 @@ func (p *Parser) reset() {
 		p.releaseParenLookahead()
 	}
 	p.parenScout, p.parenDepth = false, 0
+	p.mkshArithm = false
 	p.zshSubQuoted = false
 	p.zshSubscript = false
 	p.openNodes = 0
@@ -1627,6 +1629,8 @@ func (p *Parser) wordPart() WordPart {
 		cs := &CmdSubst{Left: p.pos, Backquotes: true}
 		doubleQuoted := p.quote == dblQuotes && !p.zshSubQuoted
 		old := p.preNested(subCmdBckquo)
+		mkshArithm := p.mkshArithm
+		p.mkshArithm = false
 		p.openBquotes++
 		if doubleQuoted {
 			p.openBquoteDbls++
@@ -1638,6 +1642,7 @@ func (p *Parser) wordPart() WordPart {
 
 		p.next()
 		cs.Stmts, cs.Last = p.stmtList()
+		p.mkshArithm = mkshArithm
 		if p.tok == bckQuote && p.lastBquoteEsc < p.openBquotes-1 {
 			// e.g. found ` before the nested backquote \` was closed.
 			p.tok = _EOF
@@ -1721,6 +1726,11 @@ func (p *Parser) arithmExpansion() *ArithmExp {
 func (p *Parser) arithmExpansionBody() *ArithmExp {
 	left := p.tok
 	ar := &ArithmExp{Left: p.pos, Bracket: left == dollBrack}
+	if p.lang == LangMirBSDKorn && !ar.Bracket {
+		old := p.mkshArithm
+		p.mkshArithm = true
+		defer func() { p.mkshArithm = old }()
+	}
 	old := p.preNested(arithmExpr)
 	if !ar.Bracket && p.r == '(' {
 		p.rune()

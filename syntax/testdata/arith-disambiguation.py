@@ -81,6 +81,9 @@ def inputs():
     )
     yield "heredoc arithmetic", "cat <<EOF\n$((" + "1)" + CONT + ")\nEOF\n"
     yield "heredoc continued opener", "cat <<EOF\n$(" + CONT + "(1+2))\nEOF\n"
+    yield "fallback inside arithmetic", "echo $(( $((printf 1); printf 2 # kept\n) + 0 ))\n"
+    yield "fallback inside command and arithmetic", 'echo $(( $(echo "$((printf 1); printf 2)") + 0 ))\n'
+    yield "backquote shields fallback inside arithmetic", 'echo $(( `echo "$((printf 1); printf 2)"` + 0 ))\n'
 
 
 def run(command, source, directory):

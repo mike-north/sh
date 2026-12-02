@@ -12,7 +12,7 @@ type parenLookahead struct {
 
 	active int
 	plans  map[parenKey]parenPlan
-	parts  map[parenKey]parenPart
+	parts  map[parenPartKey]parenPart
 }
 
 type parenKey struct {
@@ -21,6 +21,11 @@ type parenKey struct {
 	quoted, zshParam  bool
 	zshSubscript      bool
 	heredoc           bool
+}
+
+type parenPartKey struct {
+	parenKey
+	mkshArithm bool
 }
 
 type parenPlan struct {
@@ -163,7 +168,13 @@ func (p *Parser) ambiguousParen() WordPart {
 }
 
 func (p *Parser) parseParenPlan(plan parenPlan) WordPart {
-	key := p.parenKey()
+	if plan.command && p.mkshArithm && p.err == nil {
+		// mksh cannot retrace a command fallback while it is already
+		// retracing an enclosing arithmetic expansion.
+		p.curErr("command fallback inside an mksh arithmetic expansion")
+		return &CmdSubst{Left: p.pos}
+	}
+	key := parenPartKey{p.parenKey(), p.mkshArithm}
 	if part, ok := p.parens.parts[key]; ok && p.err == nil && len(p.accComs) == 0 {
 		if part.err != nil && p.recoverErrorsMax == 0 {
 			p.errPass(part.err)
@@ -206,7 +217,7 @@ func (p *Parser) reuseParenPart(part parenPart) WordPart {
 	return part.node
 }
 
-func (p *Parser) parseUncachedParenPlan(key parenKey, plan parenPlan) WordPart {
+func (p *Parser) parseUncachedParenPlan(key parenPartKey, plan parenPlan) WordPart {
 	oldPeak := p.parenDepth
 	p.parenDepth = p.openNodes
 	readCRs, keptCRs := p.readCRs, p.keptCRs
@@ -255,9 +266,9 @@ func (p *Parser) parseUncachedParenPlan(key parenKey, plan parenPlan) WordPart {
 	return node
 }
 
-func (p *Parser) saveParenPart(key parenKey, part parenPart) {
+func (p *Parser) saveParenPart(key parenPartKey, part parenPart) {
 	if p.parens.parts == nil {
-		p.parens.parts = make(map[parenKey]parenPart)
+		p.parens.parts = make(map[parenPartKey]parenPart)
 	}
 	p.parens.parts[key] = part
 }
@@ -279,6 +290,7 @@ func (p *Parser) resolveParen() parenPlan {
 		paramExpKeepCR: p.paramExpKeepCR, zshParam: p.zshParam,
 		zshSubscript: p.zshSubscript, zshSubQuoted: p.zshSubQuoted,
 		parenScout: true,
+		mkshArithm: p.mkshArithm,
 	}
 	probe.curComs = &probe.accComs
 	p.parenCursor().restore(&probe)
