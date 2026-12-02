@@ -177,3 +177,15 @@ func TestPartialBackquoteHeredocLayouts(t *testing.T) {
 		}
 	}
 }
+
+func TestZshLiteralNULHeredocDelimiter(t *testing.T) {
+	t.Parallel()
+	for _, word := range []string{"'A\x00B'", "\"A\x00B\"", "A\x00B"} {
+		t.Run(word, func(t *testing.T) {
+			t.Parallel()
+			src := "cat <<" + word + "\nbody\nA\x00B\nprintf 'after\\n'\n"
+			_, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(src), "")
+			qt.Check(t, qt.ErrorMatches(err, ".*unclosed here-document.*"))
+		})
+	}
+}
