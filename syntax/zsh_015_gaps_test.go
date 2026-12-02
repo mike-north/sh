@@ -198,6 +198,31 @@ func TestZshDynamicFunctionName(t *testing.T) {
 	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
 }
 
+func TestZshKeywordFunctionQuoteRemoval(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	src := "function a\\ b \"quoted\" $" + continued + continued + "() printf 'BODY\\n'\n'a b'\nquoted\n"
+	dir := t.TempDir()
+	for pass := range 3 {
+		file := parseContinuation(t, lang, src)
+		decl := file.Stmts[0].Cmd.(*syntax.FuncDecl)
+		qt.Check(t, qt.IsTrue(decl.RsrvWord))
+		qt.Assert(t, qt.HasLen(decl.Names, 3))
+		qt.Check(t, qt.Equals(decl.Names[0].Value, "a b"))
+		qt.Check(t, qt.Equals(decl.Names[1].Value, "quoted"))
+		qt.Check(t, qt.Equals(decl.Names[2].Value, "$"))
+		stdout, stderr, err := syntax.RunZshContinuationOracle(t, dir, src)
+		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+		qt.Check(t, qt.Equals(stderr, ""))
+		qt.Check(t, qt.Equals(string(stdout), "BODY\nBODY\n"))
+		printed := formatContinuation(t, lang, file)
+		if pass > 0 {
+			qt.Check(t, qt.Equals(printed, src))
+		}
+		src = printed
+	}
+}
+
 func TestMkshEmptyHeredocAtEOF(t *testing.T) {
 	t.Parallel()
 	const lang = syntax.LangMirBSDKorn

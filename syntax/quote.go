@@ -255,7 +255,7 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]
 				start, base, width := i, 8, 3
 				switch c {
 				case 'x':
-					if i+1 < len(s) && s[i+1] == '{' {
+					if !zsh && i+1 < len(s) && s[i+1] == '{' {
 						return nil, errors.New("braced hexadecimal escape in heredoc delimiter")
 					}
 					start, base, width = i+1, 16, 2
@@ -272,7 +272,7 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]
 					}
 					end++
 				}
-				if end == start {
+				if end == start && !zsh {
 					dst = append(dst, '\\', c)
 					continue
 				}
@@ -291,10 +291,8 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]
 					}
 					*nonASCIIUnicode = *nonASCIIUnicode || n >= utf8.RuneSelf
 					dst = utf8.AppendRune(dst, rune(n))
-					if control || meta != 0 {
-						dst[len(dst)-1] = zshANSIKey(dst[len(dst)-1], control, meta)
-						control, meta = false, 0
-					}
+					// Zsh emits Unicode escapes before applying pending
+					// key modifiers to the next ordinary byte.
 					continue
 				}
 				b = byte(n)

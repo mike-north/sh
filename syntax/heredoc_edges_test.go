@@ -30,6 +30,9 @@ func TestHeredocPhysicalCloser(t *testing.T) {
 		{"ignored NUL in closer", "<<'EOF'\n", "", "E\x00OF", shellVariants &^ LangZsh, 1, 5},
 		{"Zsh NUL as closer", "<<$'\\0'\n", "", "\x00", LangZsh, 1, 2},
 		{"Zsh control escape", "<<$'\\C-A'\n", "C-A\n", "\x01", LangZsh, 1, 2},
+		{"Zsh Unicode after control", "<<$'\\C-\\u0041'\n", "\x01\n", "A", LangZsh, 1, 2},
+		{"Zsh control after Unicode", "<<$'\\C-\\u0041b'\n", "\x01b\nA\n", "A\x02", LangZsh, 1, 3},
+		{"Zsh digitless hexadecimal escape", "<<$'\\C-\\x'\n", "", "\x00", LangZsh, 1, 2},
 	} {
 		for lang := range tc.lang.bits() {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {

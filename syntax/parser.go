@@ -3731,6 +3731,23 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 		RsrvWord: long,
 		Parens:   withParens,
 	}
+	if long && p.lang == LangZsh {
+		for i, name := range names {
+			if !strings.ContainsRune(name.Value, '\\') {
+				continue
+			}
+			word := p.wordOne(name)
+			if value, ok := zshFuncNameValue(word); ok && value != name.Value {
+				if fd.nameWords == nil {
+					fd.nameWords = make([]*Word, len(names))
+				}
+				fd.nameWords[i] = word
+				decoded := *name
+				decoded.Value = value
+				names[i] = &decoded
+			}
+		}
+	}
 	moreNameParts := long && p.lang == LangZsh && p.zshFuncHasMoreWordParts(withParens)
 	if rawDollarHeaderEnd != nil {
 		for p.tok == _Newl || p.tok == semicolon {
@@ -3759,7 +3776,10 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 			// The fallback recognized a bare declaration on the same
 			// logical line. Its literal names belong to this header.
 			if nested.nameWords != nil {
-				fd.nameWords = append(make([]*Word, len(names)), nested.nameWords...)
+				if fd.nameWords == nil {
+					fd.nameWords = make([]*Word, len(names))
+				}
+				fd.nameWords = append(fd.nameWords, nested.nameWords...)
 			}
 			if nested.Name != nil {
 				names = append(names, nested.Name)
