@@ -1713,11 +1713,13 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 			escapes = p.cols.Writer // escape markers take no space in a name
 		}
 		var lastName *Lit
+		dollarName := false
 		for _, name := range names {
 			p.spacePad(Pos{})
 			p.writeLitWithEscapes(name.Value, escapes)
 			p.wantSpace = spaceRequired
 			lastName = name
+			dollarName = dollarName || strings.HasSuffix(name.Value, "$")
 		}
 		if !cmd.RsrvWord || cmd.Parens {
 			if lastName != nil && (strings.HasSuffix(lastName.Value, "$") || lastName.Value == "=") {
@@ -1735,9 +1737,15 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if lastName != nil {
 			headerLine = lastName.End().Line()
 		}
-		_, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
-		bodyContinuesHeader := cmd.RsrvWord && !cmd.Parens && nestedFunc && cmd.Body.Pos().Line() == headerLine
-		if p.funcNextLine && !bodyContinuesHeader {
+		bodyOnLaterLine := cmd.Body.Pos().Line() > headerLine
+		nested, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
+		keywordWithoutParens := cmd.RsrvWord && !cmd.Parens
+		bodyContinuesHeader := keywordWithoutParens && nestedFunc && cmd.Body.Pos().Line() == headerLine
+		// Keep words and () from a short Zsh body out of the header.
+		_, blockBody := cmd.Body.Cmd.(*Block)
+		bodyNeedsNewline := keywordWithoutParens && bodyOnLaterLine &&
+			(nestedFunc && !nested.RsrvWord || dollarName && !blockBody)
+		if bodyNeedsNewline || p.funcNextLine && !bodyContinuesHeader {
 			p.newline(Pos{}, false)
 			p.indent()
 		} else if !cmd.Parens || !p.minify {

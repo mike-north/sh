@@ -124,34 +124,63 @@ func TestDollarBeforeZshParens(t *testing.T) {
 	qt.Check(t, qt.IsNotNil(err))
 }
 
-func TestZshKeywordFunctionParserDivergences(t *testing.T) {
+func TestZshKeywordFunctionDollarNames(t *testing.T) {
 	t.Parallel()
-	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-
-	// Known divergence: zsh accepts an unescaped trailing dollar in a
-	// keyword declaration without parentheses, but the parser rejects it.
-	for _, source := range []string{"function p/$ { :; }", "function f p/$ { :; }"} {
-		_, err := parser.Parse(strings.NewReader(source), "")
-		qt.Check(t, qt.ErrorMatches(err, ".*can only be used to close a block"))
-	}
-
-	// Known divergence: zsh defines both names when the newline is
-	// escaped and only f when it is unescaped. The parser records the
-	// same positions and nested FuncDecls, even through typed JSON.
-	var joined, separated bytes.Buffer
-	for i, source := range []string{
-		"function f \\\np/$ () { :; }\n",
-		"function f  \np/$ () { :; }\n",
+	const lang = syntax.LangZsh
+	for _, tc := range []struct {
+		name, source, want string
+		names              []string
+		parens             bool
+		body               string
+	}{
+		{"single", "function p/$ { :; }\n", "function p/$ { :; }\n", []string{"p/$"}, false, "*syntax.Block"},
+		{"standalone dollar", "function $ { :; }\n", "function $ { :; }\n", []string{"$"}, false, "*syntax.Block"},
+		{"multiple", "function f p/$ { :; }\n", "function f p/$ { :; }\n", []string{"f", "p/$"}, false, "*syntax.Block"},
+		{"name after dollar", "function p/$ f { :; }\n", "function p/$ f { :; }\n", []string{"p/$", "f"}, false, "*syntax.Block"},
+		{"continued header", "function f " + continued + "p/$ () { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
+		{"split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n", []string{"f"}, false, "*syntax.FuncDecl"},
+		{"continuation after dollar", "function f p/$" + continued + " () { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
+		{"two continuations after dollar", "function f p/$" + continued + continued + "() { :; }\n", "function f p/$ () { :; }\n", []string{"f", "p/$"}, true, "*syntax.Block"},
+		{"newline after dollar", "function f p/$\n () { :; }\n", "function f p/$\n() { :; }\n", []string{"f", "p/$"}, false, "*syntax.FuncDecl"},
+		{"short body", "function p/$ f\n : ok\n", "function p/$ f\n: ok\n", []string{"p/$", "f"}, false, "*syntax.CallExpr"},
 	} {
-		file := parseContinuation(t, syntax.LangZsh, source)
-		out := []*bytes.Buffer{&joined, &separated}[i]
-		qt.Assert(t, qt.IsNil(typedjson.Encode(out, file)))
-		printed := formatContinuation(t, syntax.LangZsh, file)
-		qt.Check(t, qt.Equals(printed, "function f p/$ () { :; }\n"))
-		reparsed := parseContinuation(t, syntax.LangZsh, printed)
-		qt.Check(t, qt.Equals(formatContinuation(t, syntax.LangZsh, reparsed), printed))
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := parseContinuation(t, lang, tc.source)
+			decl := file.Stmts[0].Cmd.(*syntax.FuncDecl)
+			qt.Check(t, qt.IsTrue(decl.RsrvWord))
+			qt.Check(t, qt.Equals(decl.Parens, tc.parens))
+			qt.Check(t, qt.Equals(typeName(decl.Body.Cmd), tc.body))
+			names := decl.Names
+			if decl.Name != nil {
+				qt.Check(t, qt.IsNil(names))
+				names = []*syntax.Lit{decl.Name}
+			}
+			qt.Assert(t, qt.HasLen(names, len(tc.names)))
+			offset := len("function ")
+			for i, name := range names {
+				want := tc.names[i]
+				qt.Check(t, qt.Equals(name.Value, want))
+				offset += strings.Index(tc.source[offset:], want)
+				before := tc.source[:offset]
+				line := uint(strings.Count(before, "\n") + 1)
+				col := uint(offset - strings.LastIndexByte(before, '\n'))
+				qt.Check(t, qt.Equals(name.Pos(), syntax.NewPos(uint(offset), line, col)))
+				offset += len(want)
+				qt.Check(t, qt.Equals(name.End(), syntax.NewPos(uint(offset), line, col+uint(len(want)))))
+			}
+			if tc.name == "split header" {
+				body := decl.Body.Cmd.(*syntax.FuncDecl)
+				qt.Assert(t, qt.IsNotNil(body.Name))
+				qt.Check(t, qt.Equals(body.Name.Value, "p/$"))
+				qt.Check(t, qt.IsTrue(body.Parens))
+			}
+			printed := formatContinuation(t, lang, file)
+			qt.Check(t, qt.Equals(printed, tc.want))
+			reparsed := parseContinuation(t, lang, printed)
+			qt.Check(t, qt.Equals(formatContinuation(t, lang, reparsed), printed))
+		})
 	}
-	qt.Check(t, qt.Equals(joined.String(), separated.String()))
 }
 
 func TestDollarContinuationPositionsAndFormatting(t *testing.T) {

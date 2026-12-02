@@ -4,6 +4,7 @@
 
 - **syntax**
   - Preserve Zsh function names when formatting declarations and decoding typed JSON - mike-north/sh-ast#135
+  - Parse raw trailing `$` in Zsh `function` names and distinguish continued headers from function bodies on a new line - mike-north/sh-ast#137
 
 ## [3.14.7] - 2026-12-02
 

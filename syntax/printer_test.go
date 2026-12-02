@@ -894,6 +894,10 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 		{"continued dollar", "f p/$\\\n\\\n()/end\n", "f p/$ () /end\n"},
 		{"single dollar name", "p/$ () { :; }\n", ""},
 		{"keyword dollar name", "function f p/$ () { :; }\n", ""},
+		{"keyword raw dollar without parentheses", "function f p/$ { :; }\n", ""},
+		{"keyword continued header", "function f \\\np/$ () { :; }\n", "function f p/$ () { :; }\n"},
+		{"keyword split header", "function f  \np/$ () { :; }\n", "function f\np/$ () { :; }\n"},
+		{"keyword split after dollar", "function f p/$\n() { :; }\n", ""},
 		{"single equals name", "= () { :; }\n", ""},
 		{"multi-name equals", "f = () { :; }\n", ""},
 		{"keyword equals name", "function f = () { :; }\n", ""},
@@ -941,25 +945,35 @@ func TestPrintZshFuncDeclNames(t *testing.T) {
 
 func TestPrintZshFuncDeclKeywordNextLine(t *testing.T) {
 	t.Parallel()
-	const source = "function f p/$ () { :; }\n"
-	file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
-	qt.Assert(t, qt.IsNil(err))
-	printed, err := strPrint(NewPrinter(printerVariant(LangZsh), FunctionNextLine(true)), file)
-	qt.Assert(t, qt.IsNil(err))
-	qt.Check(t, qt.Equals(printed, "function f p/$ ()\n{\n\t:\n}\n"))
-	t.Run("zsh", func(t *testing.T) {
-		shell := externalShells[LangZsh]
-		shell.require(t)
-		const lookup = "key='p/$'; printf '<%s,%s>\\n' \"$+functions[f]\" \"$+functions[$key]\"\n"
-		for _, program := range []string{source, printed} {
-			cmd := exec.Command(shell.cmd, "-f")
-			cmd.Env = []string{"PATH=/usr/bin:/bin"}
-			cmd.Stdin = strings.NewReader(program + lookup)
-			output, err := cmd.CombinedOutput()
-			qt.Assert(t, qt.IsNil(err), qt.Commentf("%q produced %q", program, output))
-			qt.Check(t, qt.Equals(string(output), "<1,1>\n"))
-		}
-	})
+	for _, tc := range []struct {
+		name, source, printed, lookup string
+	}{
+		{"one line", "function f p/$ () { :; }\n", "function f p/$ ()\n{\n\t:\n}\n", "<1,1>\n"},
+		{"continued", "function f \\\np/$ () { :; }\n", "function f p/$ ()\n{\n\t:\n}\n", "<1,1>\n"},
+		{"split", "function f\np/$ () { :; }\n", "function f\np/$ ()\n{\n\t:\n}\n", "<1,0>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(tc.source), "")
+			qt.Assert(t, qt.IsNil(err))
+			printed, err := strPrint(NewPrinter(printerVariant(LangZsh), FunctionNextLine(true)), file)
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(printed, tc.printed))
+			t.Run("zsh", func(t *testing.T) {
+				shell := externalShells[LangZsh]
+				shell.require(t)
+				const lookup = "key='p/$'; printf '<%s,%s>\\n' \"$+functions[f]\" \"$+functions[$key]\"\n"
+				for _, program := range []string{tc.source, printed} {
+					cmd := exec.Command(shell.cmd, "-f")
+					cmd.Env = []string{"PATH=/usr/bin:/bin"}
+					cmd.Stdin = strings.NewReader(program + lookup)
+					output, err := cmd.CombinedOutput()
+					qt.Assert(t, qt.IsNil(err), qt.Commentf("%q produced %q", program, output))
+					qt.Check(t, qt.Equals(string(output), tc.lookup))
+				}
+			})
+		})
+	}
 }
 
 func TestPrintKeepPaddingZshFuncDeclNames(t *testing.T) {

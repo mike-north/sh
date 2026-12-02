@@ -535,6 +535,13 @@ type Parser struct {
 	// lexer. Its command uses that outer word's lexical restrictions.
 	zshGroupStart Pos
 	zshGroup      bool
+	// A Zsh function header may read one token past a literal prefix to
+	// distinguish a trailing dollar from a word part in the body.
+	zshFuncLookahead struct {
+		pos Pos
+		tok token
+		r   rune
+	}
 
 	// list of pending heredoc bodies
 	buriedHdocs int
@@ -654,6 +661,7 @@ func (p *Parser) reset() {
 	p.paramExpKeepCR = false
 	p.zshParam = false
 	p.zshGroupStart, p.zshGroup = Pos{}, false
+	p.zshFuncLookahead.tok = illegalTok
 	p.zshSubQuoted = false
 	p.zshSubscript = false
 	p.openNodes = 0
@@ -673,6 +681,9 @@ func (p *Parser) reset() {
 
 // nextPos returns the position of the next rune, [Parser.r].
 func (p *Parser) nextPos() Pos {
+	if p.zshFuncLookahead.tok != illegalTok {
+		return p.zshFuncLookahead.pos
+	}
 	// Basic protection against offset overflow;
 	// note that an offset of 0 is valid, so we leave the maximum.
 	offset := min(p.offs+int64(p.bsp)-int64(p.w), offsetMax)
@@ -3385,8 +3396,17 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 	fpos := p.pos
 	p.next()
 	names := make([]*Lit, 0, 1)
-	for p.tok == _LitWord && p.val != "{" {
-		names = append(names, p.lit(p.pos, p.val))
+	for {
+		var name *Lit
+		if p.tok == _LitWord && p.val != "{" {
+			name = p.lit(p.pos, p.val)
+		} else if p.lang == LangZsh {
+			name = p.zshFuncDollarName()
+		}
+		if name == nil {
+			break
+		}
+		names = append(names, name)
 		p.next()
 	}
 	hasParens := p.got(leftParen)
@@ -3407,6 +3427,45 @@ func (p *Parser) bashFuncDecl(s *Stmt) {
 		p.follow(fpos, "function foo(", rightParen)
 	}
 	p.funcDecl(s, fpos, true, hasParens, names...)
+}
+
+func (p *Parser) zshFuncDollarName() *Lit {
+	pos, value := p.pos, ""
+	if p.tok == _Lit && p.r == '$' {
+		spaced := p.spaced
+		value = p.val
+		p.next()
+		if p.err != nil {
+			return nil
+		}
+		if !p.zshFuncTrailingDollar() {
+			p.zshFuncLookahead.pos = p.pos
+			p.zshFuncLookahead.tok = p.tok
+			p.zshFuncLookahead.r = p.r
+			p.tok, p.pos, p.spaced, p.r = _Lit, pos, spaced, '$'
+			return nil
+		}
+	} else if !p.zshFuncTrailingDollar() {
+		return nil
+	}
+	name := p.lit(pos, value+"$")
+	name.ValueEnd = posAddCol(p.pos, 1)
+	return name
+}
+
+func (p *Parser) zshFuncTrailingDollar() bool {
+	if p.tok != dollar {
+		return false
+	}
+	switch p.r {
+	case ' ', '\t', '\n', '\r', runeEOF:
+		return true
+	case '(':
+		// After multiple continuations the lexer can leave () outside
+		// the dollar token, where it acts as the declaration's parentheses.
+		return p.peek() == ')'
+	}
+	return false
 }
 
 func (p *Parser) testDecl(s *Stmt) {
