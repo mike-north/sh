@@ -585,7 +585,7 @@
       "Out": "<1>\n",
       "Stderr": ""
     },
-    "SHA256": "b23e80e1e258fea0160c9abf73e70d9f283eb6432346c0f1eab061427188bcf8",
+    "SHA256": "d12421085ff29e6caca4fd9703856d976fcee0dadac696dccc8cfc3456d64dc3",
     "Printed": "set -- 1 2\nx=abc\nprintf '<%s>\\n' \"${#?}\"\n"
   },
   {
@@ -1124,25 +1124,7 @@
       "Stderr": ""
     },
     "SHA256": "2faae4907a433481035084df2551e2fb44888f45a6c209ebb89261cadf4685c4",
-    "Printed": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\ta*}\"\nfi\n",
-    "ShellByPass": {
-      "1": {
-        "Exit": 0,
-        "Out": "<abcabc>\n",
-        "Stderr": ""
-      },
-      "2": {
-        "Exit": 0,
-        "Out": "<abcabc>\n",
-        "Stderr": ""
-      },
-      "3": {
-        "Exit": 0,
-        "Out": "<abcabc>\n",
-        "Stderr": ""
-      }
-    },
-    "UnstableThirdPrint": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\n\t\t\ta*}\"\nfi\n"
+    "Printed": "x=abcabc\nif :; then\n\tprintf '<%s>\\n' \"${x##\\\na*}\"\nfi\n"
   },
   {
     "Name": "continued-named-default-operator",

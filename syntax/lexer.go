@@ -516,7 +516,7 @@ skipSpace:
 		p.advanceLitOther(r)
 	case p.quote&allArithmExpr != 0 && arithmOps(r):
 		p.tok = p.arithmToken(r)
-		if p.zshGroup && (r == '&' || r == '<' || r == '>') {
+		if p.zshGroup && !p.zshParam && (r == '&' || r == '<' || r == '>') {
 			p.posErr(p.pos, "%#q terminates a Zsh parenthesized word", p.tok)
 		}
 	case p.quote&allParamExp != 0 && paramOps(r):

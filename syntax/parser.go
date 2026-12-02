@@ -2112,6 +2112,9 @@ func (p *Parser) nestedParameterStart(pe *ParamExp) (left token, quotePos Pos) {
 	if p.r == '"' {
 		quotePos = p.nextPos()
 		p.rune()
+		if p.zshParam {
+			p.skipEscNewl()
+		}
 	}
 	if p.r != '$' {
 		if quotePos.IsValid() {
@@ -2199,11 +2202,7 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos) *ParamExp {
 	case '@', '*', '#', '!', '$':
 		r, pos := p.r, p.nextPos()
 		p.rune()
-		if p.zshParam {
-			pe.Param = p.lit(pos, string(r))
-		} else {
-			pe.Param = p.singleRuneLit(pos, string(r))
-		}
+		pe.Param = p.singleRuneLit(pos, string(r))
 	default:
 		// Note that $1a is equivalent to ${1}a, but ${1a} is not.
 		// POSIX Shell says the latter is unspecified behavior, so match Bash's behavior.

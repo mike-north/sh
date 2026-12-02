@@ -208,8 +208,7 @@ func TestZshContinuationInNestedParameter(t *testing.T) {
 	for _, nested := range []string{"$(printf ok)", "$((1+1))"} {
 		src := "printf '<%s>\\n' \"${" + continued + "\"" + nested + "\"}\"\n"
 		printed := formatContinuation(t, lang, parseContinuation(t, lang, src))
-		_, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(printed), "")
-		qt.Check(t, qt.ErrorMatches(err, ".*invalid nested parameter expansion"))
+		qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 	}
 }
 
@@ -219,16 +218,17 @@ func TestZshContinuationInSubscriptAndOperand(t *testing.T) {
 	const grouped = "a=(one two); printf '<%s>\\n' $" + continued + continued
 	for _, op := range []string{">", "&&"} {
 		src := grouped + "(printf %s ${a[2" + op + "1]})\n"
-		_, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(src), "")
-		qt.Check(t, qt.ErrorMatches(err, ".*terminates a Zsh parenthesized word"))
+		printed := formatContinuation(t, lang, parseContinuation(t, lang, src))
+		qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 	}
 	const indented = "set -- 1 2\nif :; then\n\tprintf '<%s>\\n' \"${" + continued + "#*+A}\"\nfi\n"
 	printed := formatContinuation(t, lang, parseContinuation(t, lang, indented))
-	qt.Check(t, qt.IsTrue(strings.Contains(printed, "#*+"+continued+"\tA")))
+	qt.Check(t, qt.IsTrue(strings.Contains(printed, "#*+"+continued+"A")))
+	qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
 
 	const special = "echo \"${#?" + continued + "}\"\n"
 	file := parseContinuation(t, lang, special)
 	arg := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1].Parts[0].(*syntax.DblQuoted)
 	param := arg.Parts[0].(*syntax.ParamExp).Param
-	qt.Check(t, qt.Equals(param.End().Offset(), uint(strings.IndexByte(special, '?')+2)))
+	qt.Check(t, qt.Equals(param.End().Offset(), uint(strings.IndexByte(special, '?')+1)))
 }

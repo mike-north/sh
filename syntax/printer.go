@@ -1106,10 +1106,12 @@ func (p *Printer) paramExp(pe *ParamExp) {
 
 func (p *Printer) paramWord(w *Word) {
 	if w != nil {
-		// Indentation before the first part would become operand text.
-		if !p.zshParam {
-			p.advanceLine(w.Pos().Line())
+		// Keep Zsh's continued operator spelling. Indentation would
+		// introduce new bytes into the parameter operand.
+		if p.zshParam && !p.singleLine && w.Pos().Line() > p.line {
+			p.w.WriteString("\\\n")
 		}
+		p.advanceLine(w.Pos().Line())
 		p.word(w)
 	}
 }
