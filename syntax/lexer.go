@@ -1574,6 +1574,7 @@ func (p *Parser) quotedHdocWord(legacy []byte, allowEOF bool) (body *Word, allow
 	p.newQuotedLit(r)
 	pos := p.quotedPos()
 	stop := p.hdocStops[len(p.hdocStops)-1]
+	stopWithoutCR, stopHasCR := bytes.CutSuffix(stop, []byte{'\r'})
 	allowUnclosed = allowEOF
 	for ; r != runeEOF; r = p.rune() {
 		for p.quote == hdocBodyTabs && r == '\t' {
@@ -1626,16 +1627,18 @@ func (p *Parser) quotedHdocWord(legacy []byte, allowEOF bool) (body *Word, allow
 			}
 			return p.wordOne(p.lit(pos, val)), false
 		}
-		if p.lang != LangMirBSDKorn {
-			crlfMatch := len(line) > 0 && line[len(line)-1] == '\r' && bytes.Equal(line[:len(line)-1], stop)
-			allowUnclosed = allowUnclosed || crlfMatch || legacy != nil && bytes.Equal(line, legacy)
+		if !allowUnclosed && p.lang != LangMirBSDKorn {
+			// A line that would close after stripping a CR from either
+			// the opener or the body remains data until the real closer.
+			lineWithoutCR, lineHasCR := bytes.CutSuffix(line, []byte{'\r'})
+			allowUnclosed = lineHasCR && bytes.Equal(lineWithoutCR, stop) ||
+				stopHasCR && bytes.Equal(line, stopWithoutCR) ||
+				legacy != nil && bytes.Equal(line, legacy)
 		}
 		if allowUnclosed && r == '`' {
 			break
 		}
 	}
-	// A delimiter followed by CRLF after an LF opener is body data.
-	// Preserve it even when the document then ends without a closer.
 	if !allowUnclosed {
 		p.litBs = nil
 		return nil, false

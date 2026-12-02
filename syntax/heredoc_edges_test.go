@@ -147,25 +147,33 @@ func TestHeredocEdgeFormatting(t *testing.T) {
 	}
 }
 
-func TestPartialBackquoteHeredocCR(t *testing.T) {
+func TestPartialBackquoteHeredocLayouts(t *testing.T) {
 	t.Parallel()
-	for lang := range (LangPOSIX | LangZsh).bits() {
-		t.Run(lang.String(), func(t *testing.T) {
-			t.Parallel()
-			const source = "printf '<%s>\\n' \"`cat <<''\r\nbody\n\n`\"\n"
-			_, err := NewParser(Variant(lang)).Parse(strings.NewReader(source), "")
-			qt.Check(t, qt.ErrorMatches(err, ".*unclosed here-document.*"))
-		})
+	for _, tc := range []struct {
+		name, source, want string
+	}{
+		{"CR after the opener", "printf '<%s>\\n' \"`cat <<''\r\nbody\n\n`\"\n", ""},
+		{"inline comment", "printf '<%s>\\n' \"`cat <<'EOF' # note\r\nEOF\r\nlastEOF\n`\"\n",
+			"printf '<%s>\\n' \"`cat <<'EOF' # note\nEOF\r\nlastEOF\n`\"\n"},
+	} {
+		for lang := range (LangBash | LangPOSIX | LangZsh).bits() {
+			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
+				t.Parallel()
+				parser := NewParser(Variant(lang), KeepComments(true))
+				want := tc.want
+				if want == "" {
+					want = tc.source
+				}
+				source := tc.source
+				for range 2 {
+					f, err := parser.Parse(strings.NewReader(source), "")
+					qt.Assert(t, qt.IsNil(err))
+					var out strings.Builder
+					qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
+					qt.Check(t, qt.Equals(out.String(), want))
+					source = out.String()
+				}
+			})
+		}
 	}
-}
-
-func TestPartialBackquoteHeredocComment(t *testing.T) {
-	t.Parallel()
-	const source = "printf '<%s>\\n' \"`cat <<'EOF' # note\r\nEOF\r\nlastEOF\n`\"\n"
-	p := NewParser(Variant(LangPOSIX), KeepComments(true))
-	f, err := p.Parse(strings.NewReader(source), "")
-	qt.Assert(t, qt.IsNil(err))
-	var out strings.Builder
-	qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
-	qt.Check(t, qt.Equals(out.String(), "printf '<%s>\\n' \"`cat <<'EOF' # note\nEOF\r\nlastEOF\nEOF`\"\n"))
 }

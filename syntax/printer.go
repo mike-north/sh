@@ -205,7 +205,10 @@ type bufWriter interface {
 	Flush() error
 }
 
-type heredocWordWriter struct{ *bufio.Writer }
+type heredocWordWriter struct {
+	*bufio.Writer
+	collapseContinuations bool
+}
 
 type pendingHeredoc struct {
 	redirect *Redirect
@@ -534,12 +537,16 @@ func (p *Printer) heredocWord(r *Redirect) error {
 	}
 	var opening strings.Builder
 	w := p.w
-	p.w = &heredocWordWriter{bufio.NewWriterSize(&opening, 128)}
+	nested := hasHeredocIndent(w)
+	p.w = &heredocWordWriter{
+		Writer:                bufio.NewWriterSize(&opening, 128),
+		collapseContinuations: nested,
+	}
 	p.word(r.Word)
 	p.w.Flush()
 	p.w = w
 	text := opening.String()
-	if hasHeredocIndent(w) && strings.ContainsRune(text, '\n') {
+	if nested && strings.ContainsRune(text, '\n') {
 		return errors.New("cannot reindent a multiline heredoc delimiter inside a tab-stripping heredoc")
 	}
 
@@ -1031,15 +1038,16 @@ func (p *Printer) dblQuoted(dq *DblQuoted) {
 		p.w.WriteByte('$')
 	}
 	p.w.WriteByte('"')
-	_, heredocDelimiter := p.w.(*heredocWordWriter)
+	capture, _ := p.w.(*heredocWordWriter)
+	collapse := capture != nil && capture.collapseContinuations
 	if len(dq.Parts) > 0 {
 		singleLine := p.singleLine
-		p.singleLine = singleLine || heredocDelimiter
+		p.singleLine = singleLine || collapse
 		p.wordParts(dq.Parts, true)
 		p.singleLine = singleLine
 	}
 	// Add any trailing escaped newlines outside heredoc openers.
-	for !heredocDelimiter && p.line < dq.Right.Line() {
+	for !collapse && p.line < dq.Right.Line() {
 		p.w.WriteString("\\\n")
 		p.line++
 	}
@@ -1228,7 +1236,13 @@ func (p *Printer) backquotedSubst(cs *CmdSubst, partial bool) {
 	w := backquoteWriter{bufWriter: p.w}
 	p.w = &w
 	p.wantSpace = spaceNotRequired
-	p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
+	closing := cs.Right
+	if partial {
+		// Leave the inline comment queued so the partial flush can emit
+		// it at the opener without inserting a synthetic closer.
+		closing = Pos{}
+	}
+	p.nestedStmts(cs.Stmts, cs.Last, closing)
 	p.wantSpace = spaceNotRequired
 	if partial {
 		p.flushHeredocs(true)
