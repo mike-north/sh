@@ -7,6 +7,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/internal"
 )
 
 // Node represents a syntax tree node.
@@ -341,7 +343,7 @@ type Redirect struct {
 	Word     *Word // >word
 	Hdoc     *Word // here-document body
 
-	hdocPartial bool // the source ended the body without a closing word
+	hdocInfo internal.HeredocInfo
 }
 
 func (r *Redirect) Pos() Pos {

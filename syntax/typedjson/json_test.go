@@ -289,7 +289,8 @@ func TestHeredocSavedTrees(t *testing.T) {
 		{"old-01", "cat <<'\x01'\nbody\n\x01\n"},
 		{"old-7f", "cat <<'\x7f'\nbody\n\x7f\n"},
 		{"base-bash-eof", "cat <<'EOF'\nEOF\r\nlast"},
-		{"base-posix-nul-eof", "cat <<'EOF'\nEOF\r\nlast\nEOF\n"},
+		{"base-posix-nul-eof", "cat <<'EOF'\nEOF\r\nlast"},
+		{"base-posix-tab-eof", "cat <<-'E'\nE\r\n\t"},
 		{"base-legacy-dollar", "cat <<\"\\$\"\nbody\n\\$\n$\nprintf \"after\\n\"\n"},
 		{"base-legacy-question", "cat <<$'\\?'\nbody\n\\?\n?\nprintf 'after\\n'\n"},
 	} {
@@ -316,6 +317,7 @@ func TestHeredocCloserAndPartialRoundtrip(t *testing.T) {
 	}{
 		{"tab stripping with CRLF", "cat <<-'EOF'\r\n\tEOF\r\n", "cat <<-'EOF'\r\nEOF\r\n", syntax.LangPOSIX, syntax.NewPos(15, 2, 2), syntax.NewPos(19, 2, 6)},
 		{"partial with source gap", "wc -c <<-'E'\nE\r\n\x00\t", "wc -c <<-'E'\nE\r\n\t", syntax.LangBash, syntax.Pos{}, syntax.Pos{}},
+		{"Zsh control quote", "cat <<$'\\c@'\nbody\nc@\n", "cat <<$'\\c@'\nbody\nc@\n", syntax.LangZsh, syntax.NewPos(18, 3, 1), syntax.NewPos(20, 3, 3)},
 		{"Zsh literal NUL delimiter", "cat <<'A\x00B'\nbody\nA\x00B\n", "cat <<'A\x00B'\nbody\nA\x00B\n", syntax.LangZsh, syntax.NewPos(17, 3, 1), syntax.NewPos(20, 3, 4)},
 		{"Zsh NUL delimiter", "cat <<$'\\0'\nbody\n\x00\n", "cat <<$'\\0'\nbody\n\x00\n", syntax.LangZsh, syntax.NewPos(17, 3, 1), syntax.NewPos(18, 3, 2)},
 	} {

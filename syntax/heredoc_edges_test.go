@@ -245,19 +245,55 @@ func TestNestedPartialBackquoteHeredoc(t *testing.T) {
 func TestNestedPartialBackquoteOnItsOwnLine(t *testing.T) {
 	t.Parallel()
 	const source = "cat <<-OUT\n`cat <<'EOF'\nEOF\r\nlastEOF\n`\nOUT\n"
-	const want = "cat <<-OUT\n\t`cat <<'EOF'\nEOF\r\nlastEOF\n\t`\nOUT\n"
-	f, err := NewParser(Variant(LangPOSIX)).Parse(strings.NewReader(source), "")
-	qt.Assert(t, qt.IsNil(err))
-	var out strings.Builder
-	qt.Assert(t, qt.IsNil(NewPrinter(printerVariant(LangPOSIX)).Print(&out, f)))
-	qt.Check(t, qt.Equals(out.String(), want))
+	const want = "cat <<-OUT\n\t`cat <<'EOF'\nEOF\r\nlastEOF\n`\nOUT\n"
+	for lang := range (LangBash | LangPOSIX | LangZsh).bits() {
+		t.Run(lang.String(), func(t *testing.T) {
+			t.Parallel()
+			parser := NewParser(Variant(lang))
+			printer := NewPrinter(printerVariant(lang))
+			input := source
+			for range 2 {
+				f, err := parser.Parse(strings.NewReader(input), "")
+				qt.Assert(t, qt.IsNil(err))
+				var out strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&out, f)))
+				qt.Check(t, qt.Equals(out.String(), want))
+				input = out.String()
+			}
+		})
+	}
 }
 
 func TestZshControlQuoteHeredoc(t *testing.T) {
 	t.Parallel()
-	const source = "cat <<$'\\c@'\nbody\n\x00\nprintf AFTER\n"
-	f, err := NewParser(Variant(LangZsh)).Parse(strings.NewReader(source), "")
-	qt.Assert(t, qt.IsNil(err))
-	qt.Check(t, qt.Equals(len(f.Stmts), 2))
-	qt.Check(t, qt.IsTrue(f.Stmts[0].Redirs[0].ClosePos.IsValid()))
+	for _, tc := range []struct {
+		name, source string
+		closed       bool
+	}{
+		{"unclosed", "cat <<$'\\c@'\nbody\n\x00\nprintf AFTER\n", false},
+		{"closed", "cat <<$'\\c@'\nbody\nc@\nprintf AFTER\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parser := NewParser(Variant(LangZsh))
+			input := tc.source
+			for range 2 {
+				f, err := parser.Parse(strings.NewReader(input), "")
+				qt.Assert(t, qt.IsNil(err))
+				redir := f.Stmts[0].Redirs[0]
+				qt.Check(t, qt.Equals(redir.ClosePos.IsValid(), tc.closed))
+				qt.Check(t, qt.Equals(redir.CloseEnd.IsValid(), tc.closed))
+				if !tc.closed {
+					qt.Check(t, qt.Equals(len(f.Stmts), 1))
+					qt.Check(t, qt.Equals(redir.Hdoc.Lit(), "body\n\x00\nprintf AFTER\n"))
+				}
+				for _, mode := range []LangVariant{LangAuto, LangZsh} {
+					var out strings.Builder
+					qt.Assert(t, qt.IsNil(NewPrinter(printerVariant(mode)).Print(&out, f)))
+					qt.Check(t, qt.Equals(out.String(), tc.source))
+					input = out.String()
+				}
+			}
+		})
+	}
 }

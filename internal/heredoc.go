@@ -5,10 +5,15 @@ package internal
 
 import "strings"
 
-// HeredocPartial lets typed JSON preserve whether the source had a closer
-// without exposing a new Go field. The interpreter also uses it to
-// distinguish partial bodies from old trees lacking closing positions.
-var HeredocPartial func(redirect any) *bool
+// HeredocInfo preserves parser information used by the printer and runner.
+type HeredocInfo struct {
+	Partial bool // the source ended the body without a closing word
+	Zsh     bool // the ANSI-C delimiter uses Zsh quote removal
+}
+
+// RedirectHeredocInfo lets typed JSON preserve parser information without
+// exposing a public field on syntax.Redirect.
+var RedirectHeredocInfo func(redirect any) *HeredocInfo
 
 // HeredocLiteralNeedsNewline reports whether the last literal of a heredoc
 // without a recorded closing position needs a terminating newline.

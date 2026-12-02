@@ -91,12 +91,14 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 				Tag:  `json:",omitempty"`,
 			})
 		}
-		partial := false
 		if redirect, ok := reflect.TypeAssert[*syntax.Redirect](val.Addr()); ok {
-			partial = *internal.HeredocPartial(redirect)
-		}
-		if partial {
-			fields = append(fields, reflect.StructField{Name: "HdocPartial", Type: reflect.TypeFor[bool]()})
+			info := internal.RedirectHeredocInfo(redirect)
+			if info.Partial {
+				fields = append(fields, reflect.StructField{Name: "HdocPartial", Type: reflect.TypeFor[bool]()})
+			}
+			if info.Zsh {
+				fields = append(fields, reflect.StructField{Name: "HdocZsh", Type: reflect.TypeFor[bool]()})
+			}
 		}
 		encTyp := reflect.StructOf(fields)
 		enc := reflect.New(encTyp).Elem()
@@ -109,7 +111,7 @@ func encodeValue(val reflect.Value) (reflect.Value, string) {
 		// Do the rest of the fields.
 		for i := 3; i < encTyp.NumField(); i++ {
 			ftyp := encTyp.Field(i)
-			if ftyp.Name == "HdocPartial" {
+			if ftyp.Name == "HdocPartial" || ftyp.Name == "HdocZsh" {
 				enc.Field(i).SetBool(true)
 				continue
 			}
@@ -387,13 +389,18 @@ func decodeValue(val reflect.Value, enc any) error {
 			return fmt.Errorf("cannot decode JSON object into %s", typ)
 		}
 		for name, fv := range enc {
-			if name == "HdocPartial" {
+			if name == "HdocPartial" || name == "HdocZsh" {
 				redirect, isRedirect := reflect.TypeAssert[*syntax.Redirect](val.Addr())
-				partial, isBool := fv.(bool)
+				enabled, isBool := fv.(bool)
 				if !isRedirect || !isBool {
-					return fmt.Errorf("cannot decode HdocPartial for %s", val.Type())
+					return fmt.Errorf("cannot decode %s for %s", name, val.Type())
 				}
-				*internal.HeredocPartial(redirect) = partial
+				info := internal.RedirectHeredocInfo(redirect)
+				if name == "HdocPartial" {
+					info.Partial = enabled
+				} else {
+					info.Zsh = enabled
+				}
 				continue
 			}
 			switch name {

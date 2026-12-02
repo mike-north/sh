@@ -815,8 +815,8 @@ func (p *Parser) postNested(s saveState) {
 }
 
 func init() {
-	internal.HeredocPartial = func(redirect any) *bool {
-		return &redirect.(*Redirect).hdocPartial
+	internal.RedirectHeredocInfo = func(redirect any) *internal.HeredocInfo {
+		return &redirect.(*Redirect).hdocInfo
 	}
 }
 
@@ -825,7 +825,7 @@ var errBashHeredocQuoteMarker = errors.New("heredoc delimiter contains a Bash qu
 type heredocWordFlags struct {
 	nonASCIIUnicode bool
 	quoteMarker     bool // a byte Bash prefixes with a marker during quote removal
-	keepNUL         bool // Zsh preserves NUL in ANSI-C quotes
+	zsh             bool // use Zsh ANSI-C escapes
 	legacy          bool // older parsers used a simpler quote removal
 }
 
@@ -878,7 +878,7 @@ func (p *Parser) parsePrintedHeredocDelimiter(prefix, text string, r *Redirect, 
 
 func decodeHeredocDelimiter(r *Redirect, lang LangVariant) (buf []byte, quoted, nonASCIIUnicode bool, err error) {
 	buf = make([]byte, 0, 4)
-	flags := heredocWordFlags{keepNUL: lang == LangZsh}
+	flags := heredocWordFlags{zsh: lang == LangZsh}
 	for _, wp := range r.Word.Parts {
 		var partQuoted bool
 		buf, partQuoted, err = unquotedWordPart(buf, wp, false, &flags)
@@ -931,7 +931,7 @@ func unquotedWordPart(buf []byte, wp WordPart, quotes bool, flags *heredocWordFl
 	case *SglQuoted:
 		start := len(buf)
 		if wp.Dollar && !flags.legacy {
-			buf, err = appendANSIQuoted(buf, wp.Value, &flags.nonASCIIUnicode, flags.keepNUL)
+			buf, err = appendANSIQuoted(buf, wp.Value, &flags.nonASCIIUnicode, flags.zsh)
 		} else {
 			buf = append(buf, wp.Value...)
 		}
@@ -1011,7 +1011,18 @@ func (p *Parser) doHeredocs() {
 		var allowUnclosed bool
 		if quoted {
 			legacy := legacyHeredocDelimiter(r.Word)
-			allowEOF := nonASCIIUnicode || p.lang == LangMirBSDKorn && len(stop) == 0 && len(legacy) != 0
+			if p.lang == LangZsh {
+				for _, part := range r.Word.Parts {
+					if sq, ok := part.(*SglQuoted); ok && sq.Dollar {
+						bashStop, _, _, _ := decodeHeredocDelimiter(r, LangBash)
+						r.hdocInfo.Zsh = !bytes.Equal(stop, bashStop)
+						break
+					}
+				}
+			}
+			allowEOF := nonASCIIUnicode ||
+				p.lang == LangMirBSDKorn && len(stop) == 0 && len(legacy) != 0 ||
+				r.hdocInfo.Zsh && bytes.IndexByte(stop, 0) < 0
 			if bytes.Equal(stop, legacy) || p.lang == LangMirBSDKorn {
 				legacy = nil
 			}
@@ -1025,7 +1036,7 @@ func (p *Parser) doHeredocs() {
 			// The formatter regenerates these bytes from the delimiter.
 			p.keptCRs += uint64(bytes.Count(stop, []byte{'\r'}))
 		} else if allowUnclosed {
-			r.hdocPartial = true
+			r.hdocInfo.Partial = true
 		} else {
 			p.rejectDiscardedCR()
 			if p.err == nil {

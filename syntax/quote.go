@@ -191,7 +191,7 @@ var errHeredocInvalidUnicode = errors.New("invalid Unicode escape in heredoc del
 // appendANSIQuoted appends the value of a $'...' delimiter fragment using ANSI-C escapes.
 // Unicode escapes use UTF-8 regardless of locale.
 // A null byte truncates this fragment unless the dialect preserves it.
-func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, keepNUL bool) ([]byte, error) {
+func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, zsh bool) ([]byte, error) {
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		if b == '\\' && i+1 < len(s) {
@@ -217,6 +217,11 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, keepNUL bool)
 			case '\\', '\'', '"', '?':
 				b = c
 			case 'c':
+				if zsh {
+					// Zsh removes the backslash and leaves the c literal.
+					b = c
+					break
+				}
 				if i+1 == len(s) {
 					dst = append(dst, '\\', c)
 					continue
@@ -256,7 +261,7 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, keepNUL bool)
 				n, _ := strconv.ParseUint(s[start:end], base, 32)
 				i = end - 1
 				if c == 'u' || c == 'U' {
-					if n == 0 && !keepNUL {
+					if n == 0 && !zsh {
 						return dst, nil
 					}
 					if n > math.MaxInt32 {
@@ -276,7 +281,7 @@ func appendANSIQuoted(dst []byte, s string, nonASCIIUnicode *bool, keepNUL bool)
 				continue
 			}
 		}
-		if b == 0 && !keepNUL {
+		if b == 0 && !zsh {
 			break
 		}
 		dst = append(dst, b)
