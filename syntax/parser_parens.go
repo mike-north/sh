@@ -315,10 +315,22 @@ func (p *Parser) probeParen() parenPlan {
 	start := p.parenCursor()
 	left, oldQuote := p.pos, p.quote
 	p.quote = parenProbe
-	p.enterNode()
-	defer p.leaveNode()
+	// Each nested ambiguous candidate keeps several delimiter-probe frames
+	// live. Charge those frames as nesting work so the parser reaches its
+	// configured limit before a shallow-stack runtime such as js/wasm does.
+	oldNodes := p.openNodes
+	for range 3 {
+		p.enterNode()
+		if p.err != nil {
+			break
+		}
+	}
+	defer func() { p.openNodes = oldNodes }()
 
-	raw := p.scanParen(false, key.heredoc)
+	var raw parenScan
+	if p.err == nil {
+		raw = p.scanParen(false, key.heredoc)
+	}
 	selected := raw
 	if p.err == nil && raw.right.IsValid() && raw.comment && p.lang.in(langBashLike) {
 		start.restore(p)
