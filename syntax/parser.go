@@ -2899,7 +2899,7 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool, prefix ...*Lit) *Stmt {
 		// In zsh, ( after a word is a glob qualifier unless followed
 		// immediately by ), which is the func declaration syntax.
 		if p.tok == leftParen && (!p.lang.in(LangZsh) || p.r == ')') {
-			if p.lang == LangZsh && strings.ContainsRune(name.Value, '\\') &&
+			if p.lang == LangZsh &&
 				p.zshBareFuncDecl(s, []*Word{p.wordOne(name)}) {
 				break
 			}
@@ -3729,18 +3729,15 @@ func zshFuncNameValue(word *Word) (string, bool) {
 	if len(word.Parts) == 0 {
 		return "", false
 	}
-	literal := word.Lit()
-	if literal != "" && !strings.ContainsRune(literal, '\\') {
+	if zshFuncNameNeedsExpansion(word) {
+		return "", false
+	}
+	if literal := word.Lit(); literal != "" && !strings.ContainsRune(literal, '\\') {
 		return literal, true
 	}
 	var value []byte
 	flags := heredocWordFlags{zsh: true}
-	for i, part := range word.Parts {
-		if lit, ok := part.(*Lit); ok && literal == "" && zshFuncNameNeedsExpansion(lit.Value, i == 0) {
-			// Quote removal alone cannot resolve a newly accepted name
-			// if an unquoted fragment still requires shell expansion.
-			return "", false
-		}
+	for _, part := range word.Parts {
 		var err error
 		value, _, err = unquotedWordPart(value, part, false, &flags)
 		if err != nil {
@@ -3750,40 +3747,58 @@ func zshFuncNameValue(word *Word) (string, bool) {
 	return string(value), utf8.Valid(value)
 }
 
-func zshFuncNameNeedsExpansion(value string, first bool) bool {
-	if first && len(value) > 0 && (value[0] == '~' || value[0] == '=') {
-		return true
-	}
-	for i := 0; i < len(value); i++ {
-		switch value[i] {
-		case '\\':
-			i++
-		case '*', '?', '[', '<', '(', '{':
+func zshFuncNameNeedsExpansion(word *Word) bool {
+	openBrace := false
+	for i, part := range word.Parts {
+		lit, ok := part.(*Lit)
+		if !ok {
+			continue
+		}
+		value := lit.Value
+		if i == 0 && (strings.HasPrefix(value, "~") || strings.HasPrefix(value, "=") && (len(value) > 1 || len(word.Parts) > 1)) {
 			return true
+		}
+		for j := 0; j < len(value); j++ {
+			switch value[j] {
+			case '\\':
+				j++
+			case '*', '?', '[', '<', '(':
+				return true
+			case '{':
+				openBrace = true
+			case '}':
+				if openBrace {
+					return true // Zsh's BRACE_CCL can expand even {abc}.
+				}
+			}
 		}
 	}
 	return false
 }
 
 func (p *Parser) zshBareFuncDecl(s *Stmt, words []*Word) bool {
-	names := make([]*Lit, 0, len(words))
+	names := make([]*Lit, len(words))
 	var nameWords []*Word
 	for i, word := range words {
 		value, ok := zshFuncNameValue(word)
-		if !ok {
+		raw := word.Lit()
+		if !ok && raw == "" {
 			return false
 		}
-		names = append(names, &Lit{Value: value, ValuePos: word.Pos(), ValueEnd: word.End()})
-		if raw := word.Lit(); raw == "" || raw != value {
+		if ok {
+			names[i] = &Lit{Value: value, ValuePos: word.Pos(), ValueEnd: word.End()}
+		}
+		if !ok || raw == "" || raw != value {
 			if nameWords == nil {
 				nameWords = make([]*Word, len(words))
 			}
 			nameWords[i] = word
 		}
 	}
+	pos := words[0].Pos()
 	p.next()
-	p.follow(names[0].Pos(), "foo(", rightParen)
-	fd := p.funcDecl(s, names[0].Pos(), false, true, nil, nil, names...)
+	p.follow(pos, "foo(", rightParen)
+	fd := p.funcDecl(s, pos, false, true, nil, nil, names...)
 	fd.nameWords = nameWords
 	return true
 }
@@ -3796,18 +3811,21 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 	}
 	if long && p.lang == LangZsh {
 		for i, name := range names {
-			if !strings.ContainsRune(name.Value, '\\') {
+			word := p.wordOne(name)
+			value, static := zshFuncNameValue(word)
+			if static && value == name.Value {
 				continue
 			}
-			word := p.wordOne(name)
-			if value, ok := zshFuncNameValue(word); ok && value != name.Value {
-				if fd.nameWords == nil {
-					fd.nameWords = make([]*Word, len(names))
-				}
-				fd.nameWords[i] = word
+			if fd.nameWords == nil {
+				fd.nameWords = make([]*Word, len(names))
+			}
+			fd.nameWords[i] = word
+			if static {
 				decoded := *name
 				decoded.Value = value
 				names[i] = &decoded
+			} else {
+				names[i] = nil
 			}
 		}
 	}
@@ -3837,7 +3855,7 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 	} else if moreNameParts {
 		if nested, ok := fd.Body.Cmd.(*FuncDecl); ok && !nested.RsrvWord && len(fd.Body.Redirs) == 0 {
 			// The fallback recognized a bare declaration on the same
-			// logical line. Its literal names belong to this header.
+			// logical line. Its names belong to this header.
 			if nested.nameWords != nil {
 				if fd.nameWords == nil {
 					fd.nameWords = make([]*Word, len(names))
@@ -3852,7 +3870,7 @@ func (p *Parser) funcDecl(s *Stmt, pos Pos, long, withParens bool, rawDollarHead
 			fd.Parens, fd.Body = nested.Parens, nested.Body
 		}
 	}
-	if len(names) == 1 {
+	if len(names) == 1 && names[0] != nil {
 		fd.Name = names[0]
 	} else {
 		fd.Names = names

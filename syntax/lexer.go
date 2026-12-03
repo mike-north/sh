@@ -1550,7 +1550,7 @@ func (p *Parser) advanceLitHdoc(r rune) {
 	p.newLit(r)
 	var lStart, bodyEnd, checked int
 	atLineStart := true
-	joinPlain := !stripTabs && !p.parsingDoc && p.lang != LangPOSIX
+	joinCloser := !p.parsingDoc && p.lang != LangPOSIX
 	var lPos Pos
 	stop := p.hdocStops[len(p.hdocStops)-1]
 	for ; ; r = p.rune() {
@@ -1580,7 +1580,7 @@ func (p *Parser) advanceLitHdoc(r rune) {
 		}
 		switch r {
 		case escNewl:
-			if joinPlain && matchLine {
+			if joinCloser && matchLine && (!stripTabs || len(p.litBs) > lStart) {
 				// Compare only the new segment. A delimiter can contain
 				// arbitrarily many continuations, each read just once.
 				prefix := p.litBs[lStart:]

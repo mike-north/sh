@@ -13,13 +13,13 @@ func TestZshExpandingFunctionNames(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		setup, header, calls, stdout string
-		nameIndex                    int
+		nameIndex, nameCount         int
 	}{
-		{"", "f a{b,c} $" + continued + continued + "()", "ab\nac\n", "BODY\nBODY\n", 1},
-		{": > filename\n", "f file* $" + continued + continued + "()", "filename\n", "BODY\n", 1},
-		{"HOME=/custom-home\n", "f ~ $" + continued + continued + "()", "/custom-home\n", "BODY\n", 1},
-		{"", "function f a{b,c}()", "ab\nac\n", "BODY\nBODY\n", 1},
-		{": > filename\n", "file*()", "filename\n", "BODY\n", -1},
+		{"", "f a{b,c} $" + continued + continued + "()", "ab\nac\n", "BODY\nBODY\n", 1, 3},
+		{": > filename\n", "f file* $" + continued + continued + "()", "filename\n", "BODY\n", 1, 3},
+		{"HOME=/custom-home\n", "f ~ $" + continued + continued + "()", "/custom-home\n", "BODY\n", 1, 3},
+		{"", "function f a{b,c}()", "ab\nac\n", "BODY\nBODY\n", 1, 2},
+		{": > filename\n", "file*()", "filename\n", "BODY\n", 0, 1},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			t.Parallel()
@@ -27,11 +27,18 @@ func TestZshExpandingFunctionNames(t *testing.T) {
 			src := tc.setup + tc.header + " printf 'BODY\\n'\n" + tc.calls
 			file := parseContinuation(t, lang, src)
 			decl := file.Stmts[len(file.Stmts)-strings.Count(tc.calls, "\n")-1].Cmd.(*syntax.FuncDecl)
-			name := decl.Name
-			if tc.nameIndex >= 0 {
-				name = decl.Names[tc.nameIndex]
+			qt.Check(t, qt.IsNil(decl.Name))
+			qt.Assert(t, qt.HasLen(decl.Names, tc.nameCount))
+			qt.Check(t, qt.IsNil(decl.Names[tc.nameIndex]))
+			var word *syntax.Word
+			for node := range syntax.Preorder(decl) {
+				if w, ok := node.(*syntax.Word); ok {
+					word = w
+					break
+				}
 			}
-			qt.Check(t, qt.IsNotNil(name)) // Currently misclassified as static.
+			qt.Assert(t, qt.IsNotNil(word))
+			qt.Check(t, qt.Equals(src[word.Pos().Offset():word.End().Offset()], word.Lit()))
 			formatted := formatContinuation(t, lang, file)
 			qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, formatted)), formatted))
 			for _, script := range []string{src, formatted} {
@@ -52,11 +59,17 @@ func TestContinuedTabStrippingHeredocCloser(t *testing.T) {
 			const src = "EOF() { printf 'EOF-RAN\\n'; }\ncat <<-EOF\nE" + continued + "OF\nprintf 'BETWEEN\\n'\nEOF\n"
 			file := parseContinuation(t, lang, src)
 			r := file.Stmts[1].Redirs[0]
-			// Currently every dialect keeps the continued line in the body.
-			qt.Check(t, qt.HasLen(file.Stmts, 2))
-			qt.Check(t, qt.IsNotNil(r.Hdoc))
-			qt.Check(t, qt.Equals(r.ClosePos, syntax.NewPos(66, 6, 1)))
-			qt.Check(t, qt.Equals(r.CloseEnd, syntax.NewPos(69, 6, 4)))
+			if lang == syntax.LangPOSIX {
+				qt.Check(t, qt.HasLen(file.Stmts, 2))
+				qt.Check(t, qt.IsNotNil(r.Hdoc))
+				qt.Check(t, qt.Equals(r.ClosePos, syntax.NewPos(66, 6, 1)))
+				qt.Check(t, qt.Equals(r.CloseEnd, syntax.NewPos(69, 6, 4)))
+			} else {
+				qt.Check(t, qt.HasLen(file.Stmts, 4))
+				qt.Check(t, qt.IsNil(r.Hdoc))
+				qt.Check(t, qt.Equals(r.ClosePos, syntax.NewPos(41, 3, 1)))
+				qt.Check(t, qt.Equals(r.CloseEnd, syntax.NewPos(46, 4, 3)))
+			}
 			formatted := formatContinuation(t, lang, file)
 			qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, formatted)), formatted))
 		})

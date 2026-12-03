@@ -1721,19 +1721,23 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if p.w == &p.cols {
 			escapes = p.cols.Writer // escape markers take no space in a name
 		}
-		var lastName *Lit
+		var lastNameEnd Pos
 		var lastLiteral string
 		dollarName := false
 		for i, name := range names {
 			p.spacePad(Pos{})
-			lastLiteral = name.Value
 			if i < len(cmd.nameWords) && cmd.nameWords[i] != nil {
-				lastLiteral = p.zshFuncName(name, cmd.nameWords[i], escapes)
-			} else {
+				word := cmd.nameWords[i]
+				lastLiteral = p.zshFuncName(name, word, escapes)
+				lastNameEnd = word.End()
+			} else if name != nil {
+				lastLiteral = name.Value
+				lastNameEnd = name.End()
 				p.writeLitWithEscapes(name.Value, escapes)
+			} else {
+				continue
 			}
 			p.wantSpace = spaceRequired
-			lastName = name
 			if prefix, ok := strings.CutSuffix(lastLiteral, "$"); ok {
 				backslashes := len(prefix) - len(strings.TrimRight(prefix, `\`))
 				dollarName = dollarName || backslashes%2 == 0
@@ -1757,8 +1761,8 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		// Zsh keyword declaration as a nested FuncDecl. If it starts on
 		// the header line, keep it there so it still declares those names.
 		headerLine := cmd.Pos().Line()
-		if lastName != nil {
-			headerLine = lastName.End().Line()
+		if lastNameEnd.IsValid() {
+			headerLine = lastNameEnd.Line()
 		}
 		bodyOnLaterLine := cmd.Body.Pos().Line() > headerLine
 		nested, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
@@ -1888,16 +1892,18 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 	return startRedirs
 }
 
-// zshFuncName writes the source quotation for a static name. It returns the
+// zshFuncName writes the source spelling of a name. It returns the
 // trailing unquoted literal fragment for the declaration boundary checks.
 func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
-	if value, ok := zshFuncNameValue(word); !ok || value != name.Value {
-		spelling, err := Quote(name.Value, LangZsh)
-		if err != nil && p.err == nil {
-			p.err = err
+	if name != nil {
+		if value, ok := zshFuncNameValue(word); !ok || value != name.Value {
+			spelling, err := Quote(name.Value, LangZsh)
+			if err != nil && p.err == nil {
+				p.err = err
+			}
+			p.writeLitWithEscapes(spelling, escapes)
+			return spelling
 		}
-		p.writeLitWithEscapes(spelling, escapes)
-		return spelling
 	}
 	savedSingleLine := p.singleLine
 	p.singleLine = true

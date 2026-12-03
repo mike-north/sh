@@ -77,7 +77,13 @@ func Walk(node Node, f func(Node) bool) {
 		walkBinaryCmd(node, f)
 	case *FuncDecl:
 		walkNilable(node.Name, f)
-		walkList(node.Names, f)
+		for i, name := range node.Names {
+			if name != nil {
+				Walk(name, f)
+			} else if i < len(node.nameWords) {
+				walkNilable(node.nameWords[i], f)
+			}
+		}
 		Walk(node.Body, f)
 	case *Word:
 		walkList(node.Parts, f)
