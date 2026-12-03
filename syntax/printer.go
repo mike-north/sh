@@ -1258,7 +1258,12 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		} else {
 			p.wantSpace = spaceNotRequired
 		}
+		pending := len(p.pendingHdocs)
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
+		if p.singleLine && len(p.pendingHdocs) > pending && cs.Right.Line() > p.line {
+			// Heredocs inside the substitution need a newline before ).
+			p.mustNewline = true
+		}
 		// Separate closers that are adjacent in the output. A continued
 		// word can make them adjacent even when the source had a line
 		// break, and expanding a subshell can do the opposite.
@@ -1902,14 +1907,13 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 // trailing unquoted literal fragment for the declaration boundary checks.
 func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
 	if name == nil {
-		// A computed name may need newlines in its substitutions. Its
-		// original columns do not apply after reflow, and its parameter
+		// The original columns do not apply after reflow. Parameter
 		// braces keep adjacent text from becoming subscripts or modifiers.
-		line, padding, braces := p.singleLine, p.keepPadding, p.keepParamBraces
-		p.singleLine, p.keepPadding, p.keepParamBraces = false, false, true
+		padding, braces := p.keepPadding, p.keepParamBraces
+		p.keepPadding, p.keepParamBraces = false, true
 		p.advanceLine(word.Pos().Line())
 		p.wordParts(word.Parts, false)
-		p.singleLine, p.keepPadding, p.keepParamBraces = line, padding, braces
+		p.keepPadding, p.keepParamBraces = padding, braces
 		if lit, ok := word.Parts[len(word.Parts)-1].(*Lit); ok {
 			return lit.Value
 		}

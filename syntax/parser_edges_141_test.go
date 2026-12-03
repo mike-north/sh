@@ -229,5 +229,5 @@ func TestSingleLineZshComputedFunctionName(t *testing.T) {
 	file := parseContinuation(t, syntax.LangZsh, src)
 	var printed strings.Builder
 	qt.Assert(t, qt.IsNil(syntax.NewPrinter(syntax.SingleLine(true)).Print(&printed, file)))
-	qt.Check(t, qt.Equals(printed.String(), "$(\n\tprintf f\n\t:\n)() :\n")) // The name currently ignores SingleLine.
+	qt.Check(t, qt.Equals(printed.String(), src))
 }
