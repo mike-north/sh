@@ -156,9 +156,12 @@ func TestPrintZshComputedFunctionNames(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
 		opt          syntax.PrinterOption
+		changesName  bool
 	}{
-		{"heredoc", "f \"$(cat <<EOF\nmade\nEOF\n)\"() printf 'BODY\\n'\nmade\n", syntax.SingleLine(true)},
-		{"parameter boundary", "prefix=made\nf ${prefix}suffix() printf 'BODY\\n'\nmadesuffix\n", syntax.Minify(true)},
+		{"heredoc", "f \"$(cat <<EOF\nmade\nEOF\n)\"() printf 'BODY\\n'\nmade\n", syntax.SingleLine(true), false},
+		{"parameter boundary", "prefix=made\nf ${prefix}suffix() printf 'BODY\\n'\nmadesuffix\n", syntax.Minify(true), false},
+		{"bracket after parameter", "a=made\n: > made2\nf ${a}[2]() { printf 'BODY\\n'; }\nmade2\n", syntax.Minify(true), true},
+		{"colon after parameter", "a=foo/bar\nf ${a}:h() { printf 'BODY\\n'; }\n'foo/bar:h'\n", syntax.Minify(true), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -172,8 +175,13 @@ func TestPrintZshComputedFunctionNames(t *testing.T) {
 			}
 			printed := format(file)
 			qt.Check(t, qt.Equals(format(parseContinuation(t, lang, printed)), printed))
-			for _, src := range []string{tc.source, printed} {
+			for i, src := range []string{tc.source, printed} {
 				stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+				if i == 1 && tc.changesName {
+					qt.Check(t, qt.IsNotNil(err))
+					qt.Check(t, qt.Equals(string(stdout), ""))
+					continue
+				}
 				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
 				qt.Check(t, qt.Equals(stderr, ""))
 				qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
