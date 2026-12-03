@@ -231,3 +231,16 @@ func TestSingleLineZshComputedFunctionName(t *testing.T) {
 	qt.Assert(t, qt.IsNil(syntax.NewPrinter(syntax.SingleLine(true)).Print(&printed, file)))
 	qt.Check(t, qt.Equals(printed.String(), src))
 }
+
+func TestSingleLineZshComputedNameWithHeredocAndFollowingStatement(t *testing.T) {
+	t.Parallel()
+	const src = "$(cat <<EOF\nmade\nEOF\n:)() { printf 'BODY\\n'; }\nmade\n"
+	file := parseContinuation(t, syntax.LangZsh, src)
+	var printed strings.Builder
+	qt.Assert(t, qt.IsNil(syntax.NewPrinter(syntax.SingleLine(true)).Print(&printed, file)))
+	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+	_, _, err = syntax.RunZshContinuationOracle(t, t.TempDir(), printed.String())
+	qt.Check(t, qt.IsNotNil(err)) // SingleLineCurrently moves the body outside the substitution.
+}
