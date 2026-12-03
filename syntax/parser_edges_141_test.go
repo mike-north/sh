@@ -165,15 +165,19 @@ func TestPrintZshComputedFunctionNames(t *testing.T) {
 			const lang = syntax.LangZsh
 			file := parseContinuation(t, lang, tc.source)
 			printer := syntax.NewPrinter(tc.opt)
-			var printed strings.Builder
-			qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
-			stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), tc.source)
-			qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-			qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
-			// Formatting currently changes the value created by the header.
-			_, stderr, err = syntax.RunZshContinuationOracle(t, t.TempDir(), printed.String())
-			qt.Check(t, qt.IsNotNil(err))
-			qt.Check(t, qt.IsTrue(strings.Contains(stderr, "command not found")))
+			format := func(f *syntax.File) string {
+				var printed strings.Builder
+				qt.Assert(t, qt.IsNil(printer.Print(&printed, f)))
+				return printed.String()
+			}
+			printed := format(file)
+			qt.Check(t, qt.Equals(format(parseContinuation(t, lang, printed)), printed))
+			for _, src := range []string{tc.source, printed} {
+				stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+				qt.Check(t, qt.Equals(stderr, ""))
+				qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+			}
 		})
 	}
 }

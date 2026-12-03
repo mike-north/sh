@@ -1895,15 +1895,26 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 // zshFuncName writes the source spelling of a name. It returns the
 // trailing unquoted literal fragment for the declaration boundary checks.
 func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
-	if name != nil {
-		if value, ok := zshFuncNameValue(word); !ok || value != name.Value {
-			spelling, err := Quote(name.Value, LangZsh)
-			if err != nil && p.err == nil {
-				p.err = err
-			}
-			p.writeLitWithEscapes(spelling, escapes)
-			return spelling
+	if name == nil {
+		// Computed names can contain required newlines in substitutions.
+		// Format the whole word so parameter boundaries survive minification.
+		savedSingleLine := p.singleLine
+		p.singleLine = false
+		p.advanceLine(word.Pos().Line())
+		p.wordParts(word.Parts, false)
+		p.singleLine = savedSingleLine
+		if lit, ok := word.Parts[len(word.Parts)-1].(*Lit); ok {
+			return lit.Value
 		}
+		return ""
+	}
+	if value, ok := zshFuncNameValue(word); !ok || value != name.Value {
+		spelling, err := Quote(name.Value, LangZsh)
+		if err != nil && p.err == nil {
+			p.err = err
+		}
+		p.writeLitWithEscapes(spelling, escapes)
+		return spelling
 	}
 	savedSingleLine := p.singleLine
 	p.singleLine = true
