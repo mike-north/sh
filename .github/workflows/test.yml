@@ -51,10 +51,32 @@ jobs:
     - name: Test as root, without cgo, and with busybox
       run: docker run -v="$PWD:/pwd" -w=/pwd --user=1000 -e=GOCACHE=/tmp -e=CGO_ENABLED=0 golang:1.27.0-alpine go test ./...
 
+  shell-differential:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Install the shell oracles
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes bash dash mksh zsh
+    - name: Compare parser and formatter against the shells
+      env:
+        SH_DIFFERENTIAL: '1'
+      run: go test -count=1 -run '^TestShellDifferential$' ./syntax
+
   docker:
     name: Build and test Docker images
     # Only deploy if previous stages pass.
-    needs: [test, test-linux-alpine]
+    needs: [test, test-linux-alpine, shell-differential]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
