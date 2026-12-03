@@ -3783,6 +3783,12 @@ func (p *Parser) zshBareFuncDecl(s *Stmt, words []*Word) bool {
 		if len(word.Parts) == 0 {
 			return false
 		}
+		for _, part := range word.Parts {
+			if _, ok := part.(*ProcSubst); ok {
+				// Zsh rejects process substitutions in a function name.
+				return false
+			}
+		}
 		value, ok := zshFuncNameValue(word)
 		raw := word.Lit()
 		if ok {

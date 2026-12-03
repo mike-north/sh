@@ -426,7 +426,12 @@ func (p *Printer) semiOrNewl(s string, pos Pos) {
 }
 
 func (p *Printer) writeLit(s string) {
-	p.writeLitWithEscapes(s, p.w)
+	escapes := p.w
+	if p.w == &p.cols && !p.keepPadding {
+		// When padding resumes, these formatting markers occupy no columns.
+		escapes = p.cols.Writer
+	}
+	p.writeLitWithEscapes(s, escapes)
 }
 
 func (p *Printer) writeLitWithEscapes(s string, escapes bufWriter) {
