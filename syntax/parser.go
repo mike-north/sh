@@ -3780,11 +3780,11 @@ func (p *Parser) zshBareFuncDecl(s *Stmt, words []*Word) bool {
 	names := make([]*Lit, len(words))
 	var nameWords []*Word
 	for i, word := range words {
-		value, ok := zshFuncNameValue(word)
-		raw := word.Lit()
-		if !ok && raw == "" {
+		if len(word.Parts) == 0 {
 			return false
 		}
+		value, ok := zshFuncNameValue(word)
+		raw := word.Lit()
 		if ok {
 			names[i] = &Lit{Value: value, ValuePos: word.Pos(), ValueEnd: word.End()}
 		}

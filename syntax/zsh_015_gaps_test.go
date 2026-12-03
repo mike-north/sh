@@ -262,16 +262,21 @@ func TestZshContinuedFunctionNames(t *testing.T) {
 
 func TestZshDynamicFunctionName(t *testing.T) {
 	t.Parallel()
-	// Known divergence. A quoted fragment can still be part of a filename
-	// pattern. The function name depends on the files in the working directory.
+	// A quoted fragment can still be part of a filename pattern.
 	const source = ": > abname\nf \"ab\"* () printf 'BODY\\n'\nabname\n"
-	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
-	_, err := parser.Parse(strings.NewReader(source), "")
-	qt.Check(t, qt.ErrorMatches(err, "2:9: a command can only contain words and redirects; encountered .*"))
-	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), source)
-	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-	qt.Check(t, qt.Equals(stderr, ""))
-	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+	const lang = syntax.LangZsh
+	file := parseContinuation(t, lang, source)
+	decl := file.Stmts[1].Cmd.(*syntax.FuncDecl)
+	qt.Assert(t, qt.HasLen(decl.Names, 2))
+	qt.Check(t, qt.IsNil(decl.Names[1]))
+	printed := formatContinuation(t, lang, file)
+	qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
+	for _, src := range []string{source, printed} {
+		stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+		qt.Check(t, qt.Equals(stderr, ""))
+		qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+	}
 }
 
 func TestZshKeywordFunctionQuoteRemoval(t *testing.T) {

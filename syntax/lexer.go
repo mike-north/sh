@@ -1047,6 +1047,14 @@ func (p *Parser) paramTokenJoining(r rune, joinContinuations bool) token {
 }
 
 func (p *Parser) arithmToken(r rune) token {
+	next := func() rune {
+		r := p.rune()
+		// Unquoted let operands can end at a shell operator.
+		if p.quote != arithmExprLet {
+			r = p.skipEscNewl()
+		}
+		return r
+	}
 	switch r {
 	case '!':
 		p.rune()
@@ -1056,7 +1064,7 @@ func (p *Parser) arithmToken(r rune) token {
 		}
 		return exclMark
 	case '=':
-		if p.rune() == '=' {
+		if next() == '=' {
 			p.rune()
 			return equal
 		}
@@ -1097,9 +1105,9 @@ func (p *Parser) arithmToken(r rune) token {
 		}
 		return or
 	case '<':
-		switch p.rune() {
+		switch next() {
 		case '<':
-			if p.rune() == '=' {
+			if next() == '=' {
 				p.rune()
 				return shlAssgn
 			}
@@ -1110,9 +1118,9 @@ func (p *Parser) arithmToken(r rune) token {
 		}
 		return rdrIn
 	case '>':
-		switch p.rune() {
+		switch next() {
 		case '>':
-			if p.rune() == '=' {
+			if next() == '=' {
 				p.rune()
 				return shrAssgn
 			}
@@ -1149,9 +1157,9 @@ func (p *Parser) arithmToken(r rune) token {
 		}
 		return perc
 	case '*':
-		switch p.rune() {
+		switch next() {
 		case '*':
-			if p.rune() == '=' && p.lang.in(LangZsh) {
+			if next() == '=' && p.lang.in(LangZsh) {
 				p.rune()
 				return powAssgn
 			}

@@ -81,10 +81,26 @@ func TestSplitArithmeticOperators(t *testing.T) {
 	for _, lang := range continuationVariants {
 		t.Run(lang.String(), func(t *testing.T) {
 			t.Parallel()
-			for _, expression := range []string{"1 <" + continued + "= 2", "1 =" + continued + "= 1", "2 >" + continued + "= 1", "2 *" + continued + "* 3"} {
-				src := "printf '<%s>\\n' \"$(" + continued + "(" + expression + "))\"\n"
-				_, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(src), "")
-				qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", src)) // Currently rejected.
+			for _, tc := range []struct {
+				left, right string
+				op          syntax.BinAritOperator
+			}{
+				{"1 <", "= 2", syntax.Leq},
+				{"1 =", "= 1", syntax.Eql},
+				{"2 >", "= 1", syntax.Geq},
+				{"2 *", "* 3", syntax.Pow},
+				{"1 <", "< 2", syntax.Shl},
+				{"a <" + continued + "<", "= 2", syntax.ShlAssgn},
+			} {
+				const prefix = "printf '<%s>\\n' \"$(" + continued + "("
+				src := prefix + tc.left + continued + tc.right + "))\"\n"
+				file := parseContinuation(t, lang, src)
+				quoted := file.Stmts[0].Cmd.(*syntax.CallExpr).Args[2].Parts[0].(*syntax.DblQuoted)
+				expr := quoted.Parts[0].(*syntax.ArithmExp).X.(*syntax.BinaryArithm)
+				qt.Check(t, qt.Equals(expr.Op, tc.op))
+				qt.Check(t, qt.Equals(expr.OpPos, syntax.NewPos(uint(len(prefix)+2), 2, 4)))
+				formatted := formatContinuation(t, lang, file)
+				qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, formatted)), formatted))
 			}
 		})
 	}
@@ -92,12 +108,33 @@ func TestSplitArithmeticOperators(t *testing.T) {
 
 func TestZshContinuedComputedFunctionName(t *testing.T) {
 	t.Parallel()
-	const src = "f \"$(printf made)\" $" + continued + continued + "() printf 'BODY\\n'\nmade\n"
-	_, err := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(src), "")
-	qt.Check(t, qt.ErrorMatches(err, "3:1: a command can only contain words and redirects; encountered .*"))
-	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
-	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+	const lang = syntax.LangZsh
+	for _, prefix := range []string{"", "function "} {
+		src := prefix + "f \"$(printf made)\" $" + continued + continued + "() printf 'BODY\\n'\nmade\n"
+		file := parseContinuation(t, lang, src)
+		decl := file.Stmts[0].Cmd.(*syntax.FuncDecl)
+		qt.Assert(t, qt.HasLen(decl.Names, 3))
+		qt.Check(t, qt.Equals(decl.Names[0].Value, "f"))
+		qt.Check(t, qt.IsNil(decl.Names[1]))
+		qt.Check(t, qt.Equals(decl.Names[2].Value, "$"))
+		var subst *syntax.CmdSubst
+		for node := range syntax.Preorder(decl) {
+			if s, ok := node.(*syntax.CmdSubst); ok {
+				subst = s
+				break
+			}
+		}
+		qt.Assert(t, qt.IsNotNil(subst))
+		qt.Check(t, qt.Equals(src[subst.Pos().Offset():subst.End().Offset()], "$(printf made)"))
+		formatted := formatContinuation(t, lang, file)
+		qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, formatted)), formatted))
+		for _, script := range []string{src, formatted} {
+			stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), script)
+			qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+			qt.Check(t, qt.Equals(stderr, ""))
+			qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+		}
+	}
 }
 
 func TestZshContinuedGroupBeforeSemicolon(t *testing.T) {
