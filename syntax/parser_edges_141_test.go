@@ -150,3 +150,30 @@ func TestZshContinuedGroupBeforeSemicolon(t *testing.T) {
 	qt.Check(t, qt.Equals(stderr, ""))
 	qt.Check(t, qt.Equals(string(stdout), "<Y)>\n"))
 }
+
+func TestPrintZshComputedFunctionNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, source string
+		opt          syntax.PrinterOption
+	}{
+		{"heredoc", "f \"$(cat <<EOF\nmade\nEOF\n)\"() printf 'BODY\\n'\nmade\n", syntax.SingleLine(true)},
+		{"parameter boundary", "prefix=made\nf ${prefix}suffix() printf 'BODY\\n'\nmadesuffix\n", syntax.Minify(true)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const lang = syntax.LangZsh
+			file := parseContinuation(t, lang, tc.source)
+			printer := syntax.NewPrinter(tc.opt)
+			var printed strings.Builder
+			qt.Assert(t, qt.IsNil(printer.Print(&printed, file)))
+			stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), tc.source)
+			qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+			qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+			// Formatting currently changes the value created by the header.
+			_, stderr, err = syntax.RunZshContinuationOracle(t, t.TempDir(), printed.String())
+			qt.Check(t, qt.IsNotNil(err))
+			qt.Check(t, qt.IsTrue(strings.Contains(stderr, "command not found")))
+		})
+	}
+}
