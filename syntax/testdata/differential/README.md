@@ -36,8 +36,7 @@ listed case, variant and stage. Entries can group variants or stages that
 share both results. When a case fails, the test emits its original source
 and the mismatch. Verify the shell result before adding an exception and
 record the reason. The test also fails when a reached comparison agrees
-despite having an exception. Remove the resolved #141 entries when
-combining this corpus with the parallel shast-141 fix.
+despite having an exception.
 
 - [sh-ast#125](https://github.com/mike-north/sh-ast/issues/125)
 - [sh-ast#128](https://github.com/mike-north/sh-ast/issues/128)
