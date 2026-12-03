@@ -75,3 +75,41 @@ func TestContinuedTabStrippingHeredocCloser(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitArithmeticOperators(t *testing.T) {
+	t.Parallel()
+	for _, lang := range continuationVariants {
+		t.Run(lang.String(), func(t *testing.T) {
+			t.Parallel()
+			for _, expression := range []string{"1 <" + continued + "= 2", "1 =" + continued + "= 1", "2 >" + continued + "= 1", "2 *" + continued + "* 3"} {
+				src := "printf '<%s>\\n' \"$(" + continued + "(" + expression + "))\"\n"
+				_, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(src), "")
+				qt.Check(t, qt.IsNotNil(err), qt.Commentf("%q", src)) // Currently rejected.
+			}
+		})
+	}
+}
+
+func TestZshContinuedComputedFunctionName(t *testing.T) {
+	t.Parallel()
+	const src = "f \"$(printf made)\" $" + continued + continued + "() printf 'BODY\\n'\nmade\n"
+	_, err := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(src), "")
+	qt.Check(t, qt.ErrorMatches(err, "3:1: a command can only contain words and redirects; encountered .*"))
+	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+}
+
+func TestZshContinuedGroupBeforeSemicolon(t *testing.T) {
+	t.Parallel()
+	const src = "printf '<%s>\\n' \"$( : $" + continued + continued + "( :; printf Y))\"\n"
+	// Known divergence. The semicolon ends the parenthesized word and
+	// the first closing parenthesis ends the outer substitution. The
+	// resulting word is not a balanced command substitution.
+	_, err := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(src), "")
+	qt.Check(t, qt.ErrorMatches(err, ".*terminates a Zsh parenthesized word"))
+	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+	qt.Check(t, qt.Equals(stderr, ""))
+	qt.Check(t, qt.Equals(string(stdout), "<Y)>\n"))
+}
