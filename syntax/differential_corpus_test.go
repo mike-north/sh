@@ -253,14 +253,17 @@ func checkDifferentialFacts(name string, lang syntax.LangVariant, tree *syntax.F
 		if lang != syntax.LangZsh {
 			return
 		}
+		// Zsh expands these names when it executes the declaration. Their
+		// literal slots stay nil, while the printer preserves the name words.
+		const expanding = "<expanding>"
 		names := map[string][]string{
 			"138/quoted-function-name":    {"f", "quoted", "$"},
 			"138/escaped-function-name":   {"f", "a b", "$"},
 			"138/multibyte-function-name": {"f", "é name", "$"},
-			"141/brace-function-name":     {"f", "ab", "ac", "$"},
-			"141/glob-function-name":      {"f", "ab", "$"},
-			"141/tilde-function-name":     {"f", "/differential-home", "$"},
-			"141/computed-function-name":  {"f", "made", "$"},
+			"141/brace-function-name":     {"f", expanding, "$"},
+			"141/glob-function-name":      {"f", expanding, "$"},
+			"141/tilde-function-name":     {"f", expanding, "$"},
+			"141/computed-function-name":  {"f", expanding, "$"},
 		}
 		var got []string
 		syntax.Walk(tree, func(node syntax.Node) bool {
@@ -269,7 +272,11 @@ func checkDifferentialFacts(name string, lang syntax.LangVariant, tree *syntax.F
 					got = append(got, decl.Name.Value)
 				}
 				for _, name := range decl.Names {
-					got = append(got, name.Value)
+					if name == nil {
+						got = append(got, expanding)
+					} else {
+						got = append(got, name.Value)
+					}
 				}
 			}
 			return true
