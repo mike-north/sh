@@ -4,11 +4,14 @@
 package syntax
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"syscall"
 )
 
-func killCommandOnTestExit(cmd *exec.Cmd) {
+// KillCommandOnTestExit arranges cleanup for test subprocesses and their group.
+func KillCommandOnTestExit(cmd *exec.Cmd) {
 	// It's incredibly easy to let an external shell loop forever by accident.
 	// In those cases, kill it as soon as the Go test process finishes.
 	//
@@ -19,6 +22,10 @@ func killCommandOnTestExit(cmd *exec.Cmd) {
 		Setpgid:   true,
 	}
 	cmd.Cancel = func() error {
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
 	}
 }

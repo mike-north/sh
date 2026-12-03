@@ -1,3 +1,5 @@
+//go:build linux
+
 package syntax_test
 
 import (
@@ -56,12 +58,16 @@ func (shell shellOracle) run(t *testing.T, scratch, input string, syntaxOnly boo
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/env", args...)
+	syntax.KillCommandOnTestExit(cmd)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		_ = cmd.Cancel()
+	}
 	var exit *exec.ExitError
 	status := 0
 	switch {
@@ -123,11 +129,15 @@ func TestShellDifferential(t *testing.T) {
 					t.Parallel()
 					check := func(stage, want, got string) {
 						t.Helper()
+						key := divergenceKey{fixture.name, shell.lang.String(), stage}
+						exception, listed := known[key]
 						if got == want {
+							if listed {
+								t.Errorf("obsolete divergence for %s/%s at %s: both results are %q", key.Case, key.Variant, stage, got)
+							}
 							return
 						}
-						key := divergenceKey{fixture.name, shell.lang.String(), stage}
-						if exception, ok := known[key]; ok && exception.Want == want && exception.Got == got {
+						if listed && exception.Want == want && exception.Got == got {
 							return
 						}
 						record, err := json.Marshal(differentialDifference{divergenceKey: key, Want: want, Got: got})
@@ -222,18 +232,31 @@ func checkDifferentialCase(t *testing.T, scratch string, fixture differentialCas
 	}
 
 	parse := func(input string) (*syntax.File, error) {
-		return syntax.NewParser(syntax.Variant(shell.lang), syntax.KeepComments(true)).Parse(strings.NewReader(input), "")
+		tree, err := syntax.NewParser(syntax.Variant(shell.lang), syntax.KeepComments(true)).Parse(strings.NewReader(input), "")
+		switch err.(type) {
+		case nil, syntax.ParseError, syntax.LangError:
+		default:
+			t.Fatalf("unexpected parser failure for %q: %v", input, err)
+		}
+		return tree, err
 	}
 	tree, err := parse(fixture.source)
 	// Even with -n, shells can defer expansion errors to execution.
 	// Record syntax acceptance independently of runtime diagnostics.
+	wantSyntax := syntaxAcceptance(originalSyntax)
+	gotSyntax := wantSyntax
 	if (originalSyntax.Status == 0) != (err == nil) {
-		check("parse", syntaxAcceptance(originalSyntax), parserAcceptance(err))
+		gotSyntax = parserAcceptance(err)
 	}
+	check("parse", wantSyntax, gotSyntax)
 	if err != nil {
 		return
 	}
-	checkDifferentialFacts(fixture.name, shell.lang, tree, check)
+	facts := make(map[string]string)
+	checkDifferentialFacts(fixture.name, shell.lang, tree, func(stage, want, got string) {
+		check(stage, want, got)
+		facts[stage] = got
+	})
 
 	var encoded bytes.Buffer
 	if err := typedjson.Encode(&encoded, tree); err != nil {
@@ -243,7 +266,22 @@ func checkDifferentialCase(t *testing.T, scratch string, fixture differentialCas
 	if err != nil {
 		t.Fatal(err)
 	}
+	decodedTree, ok := decoded.(*syntax.File)
+	if !ok {
+		t.Fatalf("typed JSON returned %T for a parsed file", decoded)
+	}
+	checkDifferentialFacts(fixture.name, shell.lang, decodedTree, func(stage, _, got string) {
+		check("typedjson/"+stage, facts[stage], got)
+	})
 
+	checkError := func(stage, success string, err error) bool {
+		got := success
+		if err != nil {
+			got = err.Error()
+		}
+		check(stage, success, got)
+		return err == nil
+	}
 	for _, mode := range []struct {
 		name    string
 		dialect bool
@@ -263,25 +301,22 @@ func checkDifferentialCase(t *testing.T, scratch string, fixture differentialCas
 			return out.String(), err
 		}
 		first, err := print(tree)
-		if err != nil {
-			check(mode.name+"/print", "printed", err.Error())
+		if !checkError(mode.name+"/print", "printed", err) {
 			continue
 		}
 		compareWithShell(mode.name+"/first", first)
-		fromJSON, err := print(decoded)
+		fromJSON, err := print(decodedTree)
 		if err != nil {
 			t.Fatal(err)
 		}
 		check(mode.name+"/typedjson", first, fromJSON)
 
 		reparsed, err := parse(first)
-		if err != nil {
-			check(mode.name+"/reparse", "accepted", err.Error())
+		if !checkError(mode.name+"/reparse", "accepted", err) {
 			continue
 		}
 		second, err := print(reparsed)
-		if err != nil {
-			check(mode.name+"/reprint", "printed", err.Error())
+		if !checkError(mode.name+"/reprint", "printed", err) {
 			continue
 		}
 		compareWithShell(mode.name+"/second", second)

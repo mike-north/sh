@@ -768,7 +768,7 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, bash.cmd, "--noprofile", "--norc")
-			killCommandOnTestExit(cmd)
+			KillCommandOnTestExit(cmd)
 			cmd.Env = append(cmd.Environ(), "LC_ALL=C.utf8", "BASH_ENV=")
 			cmd.Stdin = strings.NewReader(source)
 			var stdout, stderr strings.Builder

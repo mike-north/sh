@@ -1,3 +1,5 @@
+//go:build linux
+
 package syntax_test
 
 import (
@@ -242,8 +244,15 @@ func checkDifferentialFacts(name string, lang syntax.LangVariant, tree *syntax.F
 		}
 		got := "missing"
 		syntax.Walk(tree, func(node syntax.Node) bool {
-			if redir, ok := node.(*syntax.Redirect); ok && redir.ClosePos.IsValid() && redir.CloseEnd.IsValid() {
-				got = fmt.Sprintf("[%d,%d)", redir.ClosePos.Offset(), redir.CloseEnd.Offset())
+			if redir, ok := node.(*syntax.Redirect); ok {
+				switch {
+				case redir.ClosePos.IsValid() && redir.CloseEnd.IsValid():
+					got = fmt.Sprintf("[%d,%d)", redir.ClosePos.Offset(), redir.CloseEnd.Offset())
+				case redir.ClosePos.IsValid():
+					got = fmt.Sprintf("[%d,invalid)", redir.ClosePos.Offset())
+				case redir.CloseEnd.IsValid():
+					got = fmt.Sprintf("[invalid,%d)", redir.CloseEnd.Offset())
+				}
 			}
 			return true
 		})

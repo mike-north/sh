@@ -19,23 +19,25 @@ POSIX, mksh and Zsh variants. Bash also serves as the oracle for Bats on
 these inputs, which use ordinary shell syntax. Each oracle starts under
 `env -i PATH=/usr/bin:/bin` in a fresh scratch directory. The harness checks
 native syntax acceptance separately from execution, since a shell can
-defer expansion errors until it executes the script.
+defer expansion errors until it executes the script. An oracle timeout
+stops the shell's process group. Parser resource refusals fail the test.
 
 The default API printer, dialect-configured printer and minifier each
 reparse and print the first output. Both printed forms must preserve the
 original shell's syntax acceptance, exit status, stdout and stderr. The
 second print must match the first byte for byte. The harness compares
-printing through typed JSON and checks saved pre-fix heredoc trees against
-the original shell input. Native diagnostics have their physical source
-line numbers normalized. Bash's echoed copy of an offending input line is
-also omitted from the diagnostic comparison.
+printing and selected AST facts through typed JSON. Saved pre-fix heredoc
+trees are also checked against the original shell input. Native diagnostics
+have their physical source line numbers normalized. Bash's echoed copy of
+an offending input line is also omitted from the diagnostic comparison.
 
 `divergences.jsonl` records exact expected and observed results for each
 listed case, variant and stage. Entries can group variants or stages that
 share both results. When a case fails, the test emits its original source
 and the mismatch. Verify the shell result before adding an exception and
-record the reason. The #141 entries cover the pre-fix behavior pending the
-parallel shast-141 change. Remove the corresponding entries as fixes land.
+record the reason. The test also fails when a reached comparison agrees
+despite having an exception. Remove the resolved #141 entries when
+combining this corpus with the parallel shast-141 fix.
 
 - [sh-ast#125](https://github.com/mike-north/sh-ast/issues/125)
 - [sh-ast#128](https://github.com/mike-north/sh-ast/issues/128)
