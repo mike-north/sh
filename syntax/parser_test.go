@@ -893,8 +893,7 @@ var errorCases = []errorCase{
 	),
 	errCase(
 		`foo$bar(){ :; }`,
-		langErr("1:1: invalid func name"),
-		flipConfirm(LangZsh), // #IGNORE dynamic Zsh function names need expansion
+		langErr("1:1: invalid func name", langResolvedVariants&^LangZsh),
 	),
 	errCase(
 		"{",

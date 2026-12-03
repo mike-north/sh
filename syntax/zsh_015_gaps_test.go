@@ -262,20 +262,30 @@ func TestZshContinuedFunctionNames(t *testing.T) {
 
 func TestZshDynamicFunctionName(t *testing.T) {
 	t.Parallel()
-	// A quoted fragment can still be part of a filename pattern.
-	const source = ": > abname\nf \"ab\"* () printf 'BODY\\n'\nabname\n"
 	const lang = syntax.LangZsh
-	file := parseContinuation(t, lang, source)
-	decl := file.Stmts[1].Cmd.(*syntax.FuncDecl)
-	qt.Assert(t, qt.HasLen(decl.Names, 2))
-	qt.Check(t, qt.IsNil(decl.Names[1]))
-	printed := formatContinuation(t, lang, file)
-	qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
-	for _, src := range []string{source, printed} {
-		stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
-		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-		qt.Check(t, qt.Equals(stderr, ""))
-		qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+	for _, tc := range []struct {
+		name, source string
+		nameCount    int
+	}{
+		{"quoted glob fragment", ": > abname\nf \"ab\"* () printf 'BODY\\n'\nabname\n", 2},
+		{"unquoted parameter", "bar=made\nfoo$bar(){ printf 'BODY\\n'; }\nfoomade\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := parseContinuation(t, lang, tc.source)
+			decl := file.Stmts[1].Cmd.(*syntax.FuncDecl)
+			qt.Check(t, qt.IsNil(decl.Name))
+			qt.Assert(t, qt.HasLen(decl.Names, tc.nameCount))
+			qt.Check(t, qt.IsNil(decl.Names[tc.nameCount-1]))
+			printed := formatContinuation(t, lang, file)
+			qt.Check(t, qt.Equals(formatContinuation(t, lang, parseContinuation(t, lang, printed)), printed))
+			for _, src := range []string{tc.source, printed} {
+				stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+				qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+				qt.Check(t, qt.Equals(stderr, ""))
+				qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+			}
+		})
 	}
 }
 
