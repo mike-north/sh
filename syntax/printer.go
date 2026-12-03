@@ -303,9 +303,10 @@ type Printer struct {
 	// took place, to revert them once their section ends.
 	levelIncs []bool
 
-	nestedBinary bool
-	zshParam     bool
-	zshSubscript bool
+	nestedBinary    bool
+	zshParam        bool
+	zshSubscript    bool
+	keepParamBraces bool
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs    []pendingHeredoc
@@ -1020,7 +1021,7 @@ func (p *Printer) wordPart(wp, next WordPart) {
 		if nextLit, ok := next.(*Lit); ok && nextLit.Value != "" {
 			litCont = nextLit.Value[:1]
 		}
-		if p.minify && !wp.Short && wp.simple() {
+		if p.minify && !p.keepParamBraces && !wp.Short && wp.simple() {
 			name := wp.Param.Value
 			switch {
 			case len(name) > 1 && !ValidName(name): // ${10}
@@ -1901,14 +1902,14 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 // trailing unquoted literal fragment for the declaration boundary checks.
 func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
 	if name == nil {
-		// Computed names can contain required newlines in substitutions.
-		// Format the whole word so parameter boundaries survive minification.
-		// Source columns inside a reflowed name do not describe its layout.
-		savedSingleLine, savedKeepPadding := p.singleLine, p.keepPadding
-		p.singleLine, p.keepPadding = false, false
+		// A computed name may need newlines in its substitutions. Its
+		// original columns do not apply after reflow, and its parameter
+		// braces keep adjacent text from becoming subscripts or modifiers.
+		line, padding, braces := p.singleLine, p.keepPadding, p.keepParamBraces
+		p.singleLine, p.keepPadding, p.keepParamBraces = false, false, true
 		p.advanceLine(word.Pos().Line())
 		p.wordParts(word.Parts, false)
-		p.singleLine, p.keepPadding = savedSingleLine, savedKeepPadding
+		p.singleLine, p.keepPadding, p.keepParamBraces = line, padding, braces
 		if lit, ok := word.Parts[len(word.Parts)-1].(*Lit); ok {
 			return lit.Value
 		}
