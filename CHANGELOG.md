@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.9] - 2026-12-03
+
+- **syntax**
+  - Preserve expanding Zsh function names as words, including names computed by command substitution - mike-north/sh-ast#141
+  - Match continued `<<-` heredoc closers in Bash, mksh, and Zsh and report their physical spans - mike-north/sh-ast#141
+  - Join continued arithmetic comparison, shift, and exponentiation operators - mike-north/sh-ast#141
+
 ## [3.14.8] - 2026-12-02
 
 - **syntax**
