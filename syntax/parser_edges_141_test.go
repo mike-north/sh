@@ -181,3 +181,17 @@ func TestPrintZshComputedFunctionNames(t *testing.T) {
 		})
 	}
 }
+
+func TestKeepPaddingZshComputedFunctionName(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	const src = "f \"$(printf ma; printf de)\"() { printf 'BODY\\n'; }\nmade\n"
+	printer := syntax.NewPrinter(syntax.KeepPadding(true))
+	format := func(input string) string {
+		var out strings.Builder
+		qt.Assert(t, qt.IsNil(printer.Print(&out, parseContinuation(t, lang, input))))
+		return out.String()
+	}
+	printed := format(src)
+	qt.Check(t, qt.Not(qt.Equals(format(printed), printed))) // Padding drifts when a substitution is reflowed.
+}
