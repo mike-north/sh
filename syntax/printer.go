@@ -370,6 +370,18 @@ func (p *Printer) wantsNewline(pos Pos, escapingNewline bool) bool {
 		return true
 	}
 	if p.singleLine && len(p.pendingComments) == 0 {
+		if !escapingNewline && len(p.pendingHdocs) > 0 {
+			// Keep a queued heredoc before the next statement or closer
+			// if its body precedes that token in the source.
+			r := p.pendingHdocs[len(p.pendingHdocs)-1].redirect
+			close := r.CloseEnd
+			if !close.IsValid() {
+				close = r.ClosePos
+			}
+			if close.IsValid() && pos.Line() > close.Line() {
+				return true
+			}
+		}
 		// The newline is optional, and singleLine skips it.
 		// Don't skip if there are any pending comments,
 		// as that might move them further down to the wrong place.
@@ -1258,12 +1270,7 @@ func (p *Printer) cmdSubst(cs *CmdSubst) {
 		} else {
 			p.wantSpace = spaceNotRequired
 		}
-		pending := len(p.pendingHdocs)
 		p.nestedStmts(cs.Stmts, cs.Last, cs.Right)
-		if p.singleLine && len(p.pendingHdocs) > pending && cs.Right.Line() > p.line {
-			// Heredocs inside the substitution need a newline before ).
-			p.mustNewline = true
-		}
 		// Separate closers that are adjacent in the output. A continued
 		// word can make them adjacent even when the source had a line
 		// break, and expanding a subshell can do the opposite.

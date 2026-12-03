@@ -234,13 +234,20 @@ func TestSingleLineZshComputedFunctionName(t *testing.T) {
 
 func TestSingleLineZshComputedNameWithHeredocAndFollowingStatement(t *testing.T) {
 	t.Parallel()
+	const lang = syntax.LangZsh
 	const src = "$(cat <<EOF\nmade\nEOF\n:)() { printf 'BODY\\n'; }\nmade\n"
-	file := parseContinuation(t, syntax.LangZsh, src)
-	var printed strings.Builder
-	qt.Assert(t, qt.IsNil(syntax.NewPrinter(syntax.SingleLine(true)).Print(&printed, file)))
-	stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
-	qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
-	qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
-	_, _, err = syntax.RunZshContinuationOracle(t, t.TempDir(), printed.String())
-	qt.Check(t, qt.IsNotNil(err)) // SingleLineCurrently moves the body outside the substitution.
+	printer := syntax.NewPrinter(syntax.SingleLine(true))
+	format := func(input string) string {
+		var printed strings.Builder
+		qt.Assert(t, qt.IsNil(printer.Print(&printed, parseContinuation(t, lang, input))))
+		return printed.String()
+	}
+	printed := format(src)
+	qt.Check(t, qt.Equals(format(printed), printed))
+	for _, script := range []string{src, printed} {
+		stdout, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), script)
+		qt.Assert(t, qt.IsNil(err), qt.Commentf("%s", stderr))
+		qt.Check(t, qt.Equals(stderr, ""))
+		qt.Check(t, qt.Equals(string(stdout), "BODY\n"))
+	}
 }
