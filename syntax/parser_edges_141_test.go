@@ -222,3 +222,12 @@ func TestZshProcessSubstitutionAsFunctionName(t *testing.T) {
 	qt.Check(t, qt.IsNotNil(err))
 	qt.Check(t, qt.IsTrue(strings.Contains(stderr, "process substitution <(:) cannot be used here")))
 }
+
+func TestSingleLineZshComputedFunctionName(t *testing.T) {
+	t.Parallel()
+	const src = "$(printf f; :)() :\n"
+	file := parseContinuation(t, syntax.LangZsh, src)
+	var printed strings.Builder
+	qt.Assert(t, qt.IsNil(syntax.NewPrinter(syntax.SingleLine(true)).Print(&printed, file)))
+	qt.Check(t, qt.Equals(printed.String(), "$(\n\tprintf f\n\t:\n)() :\n")) // The name currently ignores SingleLine.
+}
