@@ -193,5 +193,5 @@ func TestKeepPaddingZshComputedFunctionName(t *testing.T) {
 		return out.String()
 	}
 	printed := format(src)
-	qt.Check(t, qt.Not(qt.Equals(format(printed), printed))) // Padding drifts when a substitution is reflowed.
+	qt.Check(t, qt.Equals(format(printed), printed))
 }

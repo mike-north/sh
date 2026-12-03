@@ -355,7 +355,7 @@ func (p *Printer) spacePad(pos Pos) {
 		p.w.WriteByte(' ')
 		p.wantSpace = spaceWritten
 	}
-	for p.cols.column > 0 && p.cols.column < int(pos.Col()) {
+	for p.keepPadding && p.cols.column > 0 && p.cols.column < int(pos.Col()) {
 		p.w.WriteByte(' ')
 	}
 }
@@ -1898,11 +1898,12 @@ func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
 	if name == nil {
 		// Computed names can contain required newlines in substitutions.
 		// Format the whole word so parameter boundaries survive minification.
-		savedSingleLine := p.singleLine
-		p.singleLine = false
+		// Source columns inside a reflowed name do not describe its layout.
+		savedSingleLine, savedKeepPadding := p.singleLine, p.keepPadding
+		p.singleLine, p.keepPadding = false, false
 		p.advanceLine(word.Pos().Line())
 		p.wordParts(word.Parts, false)
-		p.singleLine = savedSingleLine
+		p.singleLine, p.keepPadding = savedSingleLine, savedKeepPadding
 		if lit, ok := word.Parts[len(word.Parts)-1].(*Lit); ok {
 			return lit.Value
 		}
