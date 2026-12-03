@@ -65,8 +65,12 @@ func (shell shellOracle) run(t *testing.T, scratch, input string, syntaxOnly boo
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		_ = cmd.Cancel()
+	// An ordinary shell exit can also leave a background command running.
+	// Clean up its group even if Run returned the shell's own exit status.
+	if cmd.Process != nil {
+		if cleanupErr := cmd.Cancel(); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrProcessDone) {
+			t.Fatalf("clean up %s: %v", shell.name, cleanupErr)
+		}
 	}
 	var exit *exec.ExitError
 	status := 0
@@ -233,11 +237,16 @@ func checkDifferentialCase(t *testing.T, scratch string, fixture differentialCas
 
 	parse := func(input string) (*syntax.File, error) {
 		tree, err := syntax.NewParser(syntax.Variant(shell.lang), syntax.KeepComments(true)).Parse(strings.NewReader(input), "")
-		switch err.(type) {
-		case nil, syntax.ParseError, syntax.LangError:
-		default:
-			t.Fatalf("unexpected parser failure for %q: %v", input, err)
+		switch failure := err.(type) {
+		case nil, syntax.LangError:
+			return tree, err
+		case syntax.ParseError:
+			// The default nesting limit still uses a legacy ParseError.
+			if !strings.HasPrefix(failure.Text, "nesting is deeper than ") {
+				return tree, err
+			}
 		}
+		t.Fatalf("unexpected parser failure for %q: %v", input, err)
 		return tree, err
 	}
 	tree, err := parse(fixture.source)
