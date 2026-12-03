@@ -303,9 +303,10 @@ type Printer struct {
 	// took place, to revert them once their section ends.
 	levelIncs []bool
 
-	nestedBinary bool
-	zshParam     bool
-	zshSubscript bool
+	nestedBinary    bool
+	zshParam        bool
+	zshSubscript    bool
+	keepParamBraces bool
 
 	// pendingHdocs is the list of pending heredocs to write.
 	pendingHdocs    []pendingHeredoc
@@ -355,7 +356,7 @@ func (p *Printer) spacePad(pos Pos) {
 		p.w.WriteByte(' ')
 		p.wantSpace = spaceWritten
 	}
-	for p.cols.column > 0 && p.cols.column < int(pos.Col()) {
+	for p.keepPadding && p.cols.column > 0 && p.cols.column < int(pos.Col()) {
 		p.w.WriteByte(' ')
 	}
 }
@@ -369,6 +370,18 @@ func (p *Printer) wantsNewline(pos Pos, escapingNewline bool) bool {
 		return true
 	}
 	if p.singleLine && len(p.pendingComments) == 0 {
+		if !escapingNewline && len(p.pendingHdocs) > 0 {
+			// Keep a queued heredoc before the next statement or closer
+			// if its body precedes that token in the source.
+			r := p.pendingHdocs[len(p.pendingHdocs)-1].redirect
+			close := r.CloseEnd
+			if !close.IsValid() {
+				close = r.ClosePos
+			}
+			if close.IsValid() && pos.Line() > close.Line() {
+				return true
+			}
+		}
 		// The newline is optional, and singleLine skips it.
 		// Don't skip if there are any pending comments,
 		// as that might move them further down to the wrong place.
@@ -426,7 +439,12 @@ func (p *Printer) semiOrNewl(s string, pos Pos) {
 }
 
 func (p *Printer) writeLit(s string) {
-	p.writeLitWithEscapes(s, p.w)
+	escapes := p.w
+	if p.w == &p.cols && !p.keepPadding {
+		// When padding resumes, these formatting markers occupy no columns.
+		escapes = p.cols.Writer
+	}
+	p.writeLitWithEscapes(s, escapes)
 }
 
 func (p *Printer) writeLitWithEscapes(s string, escapes bufWriter) {
@@ -1015,7 +1033,7 @@ func (p *Printer) wordPart(wp, next WordPart) {
 		if nextLit, ok := next.(*Lit); ok && nextLit.Value != "" {
 			litCont = nextLit.Value[:1]
 		}
-		if p.minify && !wp.Short && wp.simple() {
+		if p.minify && !p.keepParamBraces && !wp.Short && wp.simple() {
 			name := wp.Param.Value
 			switch {
 			case len(name) > 1 && !ValidName(name): // ${10}
@@ -1721,19 +1739,23 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		if p.w == &p.cols {
 			escapes = p.cols.Writer // escape markers take no space in a name
 		}
-		var lastName *Lit
+		var lastNameEnd Pos
 		var lastLiteral string
 		dollarName := false
 		for i, name := range names {
 			p.spacePad(Pos{})
-			lastLiteral = name.Value
 			if i < len(cmd.nameWords) && cmd.nameWords[i] != nil {
-				lastLiteral = p.zshFuncName(name, cmd.nameWords[i], escapes)
-			} else {
+				word := cmd.nameWords[i]
+				lastLiteral = p.zshFuncName(name, word, escapes)
+				lastNameEnd = word.End()
+			} else if name != nil {
+				lastLiteral = name.Value
+				lastNameEnd = name.End()
 				p.writeLitWithEscapes(name.Value, escapes)
+			} else {
+				continue
 			}
 			p.wantSpace = spaceRequired
-			lastName = name
 			if prefix, ok := strings.CutSuffix(lastLiteral, "$"); ok {
 				backslashes := len(prefix) - len(strings.TrimRight(prefix, `\`))
 				dollarName = dollarName || backslashes%2 == 0
@@ -1757,8 +1779,8 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		// Zsh keyword declaration as a nested FuncDecl. If it starts on
 		// the header line, keep it there so it still declares those names.
 		headerLine := cmd.Pos().Line()
-		if lastName != nil {
-			headerLine = lastName.End().Line()
+		if lastNameEnd.IsValid() {
+			headerLine = lastNameEnd.Line()
 		}
 		bodyOnLaterLine := cmd.Body.Pos().Line() > headerLine
 		nested, nestedFunc := cmd.Body.Cmd.(*FuncDecl)
@@ -1888,9 +1910,22 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 	return startRedirs
 }
 
-// zshFuncName writes the source quotation for a static name. It returns the
+// zshFuncName writes the source spelling of a name. It returns the
 // trailing unquoted literal fragment for the declaration boundary checks.
 func (p *Printer) zshFuncName(name *Lit, word *Word, escapes bufWriter) string {
+	if name == nil {
+		// The original columns do not apply after reflow. Parameter
+		// braces keep adjacent text from becoming subscripts or modifiers.
+		padding, braces := p.keepPadding, p.keepParamBraces
+		p.keepPadding, p.keepParamBraces = false, true
+		p.advanceLine(word.Pos().Line())
+		p.wordParts(word.Parts, false)
+		p.keepPadding, p.keepParamBraces = padding, braces
+		if lit, ok := word.Parts[len(word.Parts)-1].(*Lit); ok {
+			return lit.Value
+		}
+		return ""
+	}
 	if value, ok := zshFuncNameValue(word); !ok || value != name.Value {
 		spelling, err := Quote(name.Value, LangZsh)
 		if err != nil && p.err == nil {

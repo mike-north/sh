@@ -519,12 +519,15 @@ type FuncDecl struct {
 	// Only one of these is set at a time.
 	// Neither is set when declaring an anonymous func with [LangZsh].
 	// TODO(v4): join these, even if it's mildly annoying to non-Zsh users.
-	Name  *Lit
-	Names []*Lit // When declaring many func names with [LangZsh].
+	Name *Lit
+	// Names holds the name slots of a [LangZsh] declaration with multiple
+	// names or an expanding name. A nil slot denotes a name whose spelling
+	// is a word that requires expansion. [Walk] visits these words.
+	Names []*Lit
 
 	Body *Stmt
 
-	// Source words for Zsh names that underwent quote removal.
+	// Source words for Zsh names with expansion or quote removal.
 	nameWords []*Word
 }
 
