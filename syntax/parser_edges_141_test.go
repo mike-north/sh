@@ -195,3 +195,24 @@ func TestKeepPaddingZshComputedFunctionName(t *testing.T) {
 	printed := format(src)
 	qt.Check(t, qt.Equals(format(printed), printed))
 }
+
+func TestKeepPaddingZshExpandingFunctionNameWithTab(t *testing.T) {
+	t.Parallel()
+	const lang = syntax.LangZsh
+	const src = "f p/*\\\t()    { :; }\n"
+	file := parseContinuation(t, lang, src)
+	var printed strings.Builder
+	qt.Assert(t, qt.IsNil(syntax.NewPrinter(syntax.KeepPadding(true)).Print(&printed, file)))
+	qt.Check(t, qt.Equals(printed.String(), "f p/*\\\t()  { :; }\n")) // Escape markers currently count as columns.
+}
+
+func TestZshProcessSubstitutionAsFunctionName(t *testing.T) {
+	t.Parallel()
+	const src = "$(printf f)<(:)() { :; }\n"
+	parser := syntax.NewParser(syntax.Variant(syntax.LangZsh))
+	_, err := parser.Parse(strings.NewReader(src), "")
+	qt.Check(t, qt.IsNil(err)) // Currently accepted as an expanding name.
+	_, stderr, err := syntax.RunZshContinuationOracle(t, t.TempDir(), src)
+	qt.Check(t, qt.IsNotNil(err))
+	qt.Check(t, qt.IsTrue(strings.Contains(stderr, "process substitution <(:) cannot be used here")))
+}
