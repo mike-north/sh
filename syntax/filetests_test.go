@@ -788,6 +788,9 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 		for _, tc := range accepted {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
+				if runtime.GOOS == "windows" && strings.HasPrefix(tc.name, "CR argument") {
+					t.Skip("Git Bash removes carriage returns while reading source")
+				}
 				t.Logf("source: %q\nformatted: %q", tc.source, tc.formatted)
 				want := run(t, tc.source)
 				got := run(t, tc.formatted)

@@ -124,6 +124,8 @@ retry:
 				p.col++
 				goto retry
 			}
+			// Peeking may have hit EOF; see the TODO for backslashes below.
+			p.readEOF = false
 		case '\\':
 			quoteLimit := p.backquoteEscapeLimit(p.openBquotes)
 			// Backquotes remove an unescaped backslash-newline before

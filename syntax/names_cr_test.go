@@ -1,8 +1,10 @@
 package syntax
 
 import (
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-quicktest/qt"
 )
@@ -58,6 +60,21 @@ func TestZshUnicodeNamePositions(t *testing.T) {
 	qt.Check(t, qt.IsTrue(pe.Short))
 	qt.Check(t, qt.Equals(pe.Param.Value, "α"))
 	qt.Check(t, qt.Equals(src[pe.Pos().Offset():pe.End().Offset()], "$α"))
+}
+
+func TestBareCarriageReturnEndAtEOF(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{"echo a\r", "echo $x\r", "echo $((1 + 2))\r", "echo 'a'\r", "echo \r", "'\r'"} {
+		for name, reader := range map[string]func(io.Reader) io.Reader{
+			"whole":        func(r io.Reader) io.Reader { return r },
+			"one byte":     iotest.OneByteReader,
+			"data and EOF": iotest.DataErrReader,
+		} {
+			f, err := NewParser().Parse(reader(strings.NewReader(src)), "")
+			qt.Assert(t, qt.IsNil(err))
+			qt.Check(t, qt.Equals(f.End().Offset(), uint(len(src))), qt.Commentf("%s: %q", name, src))
+		}
+	}
 }
 
 // Zsh reads $varé as the parameter varé, so the braces must stay even when

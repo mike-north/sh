@@ -166,7 +166,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 					if lang == LangZsh && tc.wantZsh != "" {
 						want = tc.wantZsh
 					}
-					usesLiteralCR := strings.Contains(want, "\r") ||
+					usesLiteralCR := strings.Contains(want, "\r") || strings.HasPrefix(tc.name, "bare CR") ||
 						tc.name == "escaped CR in delimiter" || tc.name == "quoted CR in delimiter"
 					if runtime.GOOS == "windows" && lang.in(langBashLike) && usesLiteralCR {
 						t.Skip("Git Bash removes carriage returns while reading source")
