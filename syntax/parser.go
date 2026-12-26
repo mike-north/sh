@@ -594,12 +594,8 @@ type Parser struct {
 
 	// Count carriage returns in the input and those retained in literal
 	// nodes, comments, or matched heredoc closers.
-	readCRs, keptCRs  uint64
-	unquotedEscapedCR bool
-	unicodeHeredoc    Node
-	// A bare CR can split a heredoc word in the lexer. Track its
-	// continuation up to a shell word boundary for Unicode detection.
-	crSplitHeredoc bool
+	readCRs, keptCRs uint64
+	unicodeHeredoc   Node
 
 	litBatch  []Lit
 	wordBatch []wordAlloc
@@ -666,7 +662,6 @@ func (p *Parser) reset() {
 	p.offs, p.line, p.col = 0, 1, 1
 	p.r, p.w, p.crlf = 0, 0, false
 	p.readCRs, p.keptCRs = 0, 0
-	p.unquotedEscapedCR, p.crSplitHeredoc = false, false
 	p.unicodeHeredoc = nil
 	p.err, p.readErr, p.readEOF = nil, nil, false
 	p.quote, p.forbidNested = noState, false
@@ -738,13 +733,13 @@ func (p *Parser) keepCRs(s string) {
 }
 
 func (p *Parser) discardedCR() bool {
-	return p.readCRs > p.keptCRs || p.unquotedEscapedCR
+	return p.readCRs > p.keptCRs
 }
 
 func (p *Parser) rejectDiscardedCR() {
 	if p.err == nil && p.unicodeHeredoc != nil && p.discardedCR() {
 		p.posErr(p.unicodeHeredoc.Pos(), "unsupported carriage return in input with a Unicode heredoc delimiter "+
-			"(bare outside quotes or heredoc bodies, or preceded by a backslash outside a CR-preserving literal)")
+			"(in a line ending, an arithmetic expression, or a discarded comment)")
 	}
 }
 
@@ -1610,14 +1605,6 @@ func (p *Parser) wordPart() WordPart {
 				sq.Right = p.nextPos()
 				sq.Value = p.endLit()
 				p.keepCRs(sq.Value)
-				if sq.Dollar && p.crSplitHeredoc && p.unicodeHeredoc == nil {
-					var nonASCIIUnicode bool
-					_, _ = appendANSIQuoted(nil, sq.Value, &nonASCIIUnicode, p.lang == LangZsh)
-					if nonASCIIUnicode {
-						p.unicodeHeredoc = sq
-					}
-				}
-
 				p.rune()
 				p.next()
 				return sq
@@ -1907,7 +1894,7 @@ func (p *Parser) paramExp() *ParamExp {
 				}
 				return p.paramExpWithOp(pe, restore, hashPos, op)
 			}
-			pe.Length = paramNameRune(p.r) || strings.ContainsRune("*@?$-\"", p.r) ||
+			pe.Length = p.nameRune(p.r) || strings.ContainsRune("*@?$-\"", p.r) ||
 				p.r == ':' && p.peek() == '-'
 			if !pe.Length {
 				pe.Param = p.singleRuneLit(lengthPos, "#")
@@ -1915,7 +1902,7 @@ func (p *Parser) paramExp() *ParamExp {
 		case '+':
 			pos := p.nextPos()
 			p.rune()
-			if r := p.skipEscNewl(); r != runeEOF && !paramNameRune(r) {
+			if r := p.skipEscNewl(); r != runeEOF && !p.nameRune(r) {
 				p.posErr(pos, "invalid parameter name after `+`")
 			}
 			pe.IsSet = true
@@ -2141,7 +2128,7 @@ func (p *Parser) paramExp() *ParamExp {
 		pe.Exp = p.paramExpExp()
 	case _EOF:
 	default:
-		if paramNameRune(tokRune) {
+		if p.nameRune(tokRune) {
 			if pe.Param != nil {
 				p.curErr("%#q cannot be followed by a word", pe.Param.Value)
 			} else {
@@ -2200,20 +2187,20 @@ zshPrefixLoop:
 			}
 			continue
 		}
-		next, after := p.peekTwo()
+		next := p.peekRune(0)
 		state := OptOn
 		check := next
-		if rune(next) == p.r {
+		if next == p.r {
 			state = OptOff
-			check = after
+			check = p.peekRune(1)
 		}
-		if check == utf8.RuneSelf || check == '}' {
+		if check == runeEOF || check == '}' {
 			break zshPrefixLoop
 		}
 		// For the short form, only treat as a prefix if followed by something
 		// that could start a parameter name or another zsh prefix.
 		if check != '=' && check != '~' && check != '^' &&
-			!paramNameStartRune(check) {
+			!singleRuneParam(check) && !p.nameRune(check) {
 			break zshPrefixLoop
 		}
 		if state == OptOff {
@@ -2231,7 +2218,7 @@ func longParamNameStart(r rune) bool {
 // shortParamNameStart reports whether a short Zsh parameter name starts
 // after its prefix rune, consuming the prefix if so.
 func (p *Parser) shortParamNameStart() bool {
-	if paramNameStartRune(p.peek()) {
+	if r := p.peekRune(0); singleRuneParam(r) || p.nameRune(r) {
 		p.rune()
 		return true
 	}
@@ -2377,12 +2364,12 @@ func (p *Parser) paramExpParameter(pe *ParamExp, lengthPos Pos, doubleQuoted boo
 			return pe
 		} else {
 			for p.newLit(p.r); p.r != runeEOF; p.rune() {
-				if !paramNameRune(p.r) && p.r != escNewl {
+				if !p.nameRune(p.r) && p.r != escNewl {
 					break
 				}
 			}
 			p.val = p.endLit()
-			if !numberLiteral(p.val) && !ValidName(p.val) {
+			if !numberLiteral(p.val) && !p.validName(p.val) {
 				if pe.Short {
 					return nil // just "$"
 				}
@@ -2524,10 +2511,10 @@ func (p *Parser) hasValidIdent() bool {
 		if p.val[end-1] == '+' && p.lang.in(langBashLike|LangMirBSDKorn|LangZsh) {
 			end-- // a+=x
 		}
-		if ValidName(p.val[:end]) {
+		if p.validName(p.val[:end]) {
 			return true
 		}
-	} else if !ValidName(p.val) {
+	} else if !p.validName(p.val) {
 		return false // *[i]=x
 	}
 	return p.r == '[' // a[i]=x
@@ -3404,7 +3391,7 @@ func (p *Parser) declClause(s *Stmt) {
 			ds.Args = append(ds.Args, p.getAssign(false))
 		} else if p.tok.isLit() && p.eqlOffs > 0 && !strings.Contains(p.val[:p.eqlOffs], "{") {
 			p.curErr("invalid var name")
-		} else if p.tok == _LitWord && ValidName(p.val) {
+		} else if p.tok == _LitWord && p.validName(p.val) {
 			ds.Args = append(ds.Args, &Assign{
 				Naked: true,
 				Name:  p.getLit(),
@@ -3588,7 +3575,7 @@ func (p *Parser) zshFuncTrailingDollar() bool {
 		return false
 	}
 	switch p.r {
-	case ' ', '\t', '\n', '\r', ';', '|', '&', ')', runeEOF:
+	case ' ', '\t', '\n', ';', '|', '&', ')', runeEOF:
 		return true
 	case '(':
 		// After multiple continuations the lexer can leave () outside
@@ -3602,7 +3589,7 @@ func (p *Parser) zshFuncTrailingDollar() bool {
 		return p.backquoteEnd()
 	case '}':
 		switch p.peek() {
-		case ' ', '\t', '\n', '\r', ';', '&', '|', ')', utf8.RuneSelf:
+		case ' ', '\t', '\n', ';', '&', '|', ')', utf8.RuneSelf:
 			return true
 		}
 	}

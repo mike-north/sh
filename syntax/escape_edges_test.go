@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"unicode/utf8"
 
 	"github.com/go-quicktest/qt"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -88,6 +89,32 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 		{"continued arithmetic default", "x=23; " + printf + "$((${x:\\\n-1}+1))\n", "<24>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued parameter prefix", "x=abc; " + printf + "\"${\\\n#x}\"\n", "<3>\n", langResolvedVariants &^ LangZsh, ""},
 		{"continued parameter position", "x=ok; echo $\\\n{\\\nx}\n", "ok\n", langResolvedVariants, ""},
+		{"bare CR within word", printf + "p/a\r/q\n", "<p/a\r/q>\n", langResolvedVariants, ""},
+		{"bare CR words", printf + "a\rb \r \r#c \\\r x\r# d\n", "<a\rb>\n<\r>\n<\r#c>\n<\r>\n<x\r#>\n<d>\n", langResolvedVariants, ""},
+		{"bare CR ends word before newline", printf + "a\r;\n" + printf + "\r\\\n\n", "<a\r>\n<\r>\n", langResolvedVariants, ""},
+		{"bare CR ends word before comment", printf + "a\r # c\n", "<a\r>\n", langResolvedVariants, ""},
+		{"bare CR after backslashes", printf + "a\\\\\r; " + printf + "b\\\\\\\r;\n", "<a\\\r>\n<b\\\r>\n", langResolvedVariants, ""},
+		{"bare CR after expansions", "x=1; " + printf + "$x\ry 'q'\r \"d\"\r $(echo c)\r;\n", "<1\ry>\n<q\r>\n<d\r>\n<c\r>\n", langResolvedVariants, ""},
+		{"bare CR in assignment", "a=b\r; " + printf + "\"$a\"\n", "<b\r>\n", langResolvedVariants, ""},
+		{"bare CR in parameter operand", printf + "\"${x:-a\rb\r}\" ${x:-c\rd\r}\n", "<a\rb\r>\n<c\rd\r>\n", langResolvedVariants, ""},
+		{"bare CR in case pattern", "case a\r in a) echo no;; b|a\r) echo yes;; esac\n", "yes\n", langResolvedVariants, ""},
+		{"bare CR in for list", "for i in a\r; do " + printf + "\"$i\"; done\n", "<a\r>\n", langResolvedVariants, ""},
+		{"bare CR in redirect", "echo ok >f\r; cat <\"f\r\"\n", "ok\n", langResolvedVariants, ""},
+		{"bare CR in substitutions", printf + "$(echo a\r) `echo b\r`\n", "<a\r>\n<b\r>\n", langResolvedVariants, ""},
+		{"bare CR in array", "x=(a\r \r b\r); " + printf + "\"${x[@]}\"\n", "<a\r>\n<\r>\n<b\r>\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"bare CR in test", "[[ \"a\r\" == a\r ]] && echo yes\n", "yes\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"bare CR in regular expression", "[[ \"a\rb\" =~ a\rb ]] && echo yes\n", "yes\n", langBashLike | LangZsh, ""},
+		{"bare CR in function name", "f\r() { echo yes; }; f\r;\n", "yes\n", langResolvedVariants &^ LangPOSIX, ""},
+		{"Unicode names", "α=(a b c); " + printf + "$α \"$α\" $α[2] $#α ${#α} $+α ${α[3]}\n", "<a>\n<b>\n<c>\n<a b c>\n<b>\n<3>\n<3>\n<1>\n<c>\n", LangZsh, ""},
+		{"Unicode name flags", "α=x; " + printf + "$=α $==α $~α $^α ${=α} ${(U)α} ${+α} ${+β} ${α:-d} ${α/x/y}\n", "<x>\n<x>\n<x>\n<x>\n<x>\n<X>\n<1>\n<0>\n<x>\n<y>\n", LangZsh, ""},
+		{"Unicode name extent", "a=1 aé=2 日本=3; " + printf + "$aé ${a}é $日本。 ${日本}語 $1é\n", "<2>\n<1é>\n<3。>\n<3語>\n<é>\n", LangZsh, ""},
+		{"runes outside Unicode names", printf + "$€ \"$😀 $· $“\"\n", "<$€>\n<$😀 $· $“>\n", LangZsh, ""},
+		{"Unicode digit starts name", "٣=x; " + printf + "$٣\n", "<x>\n", LangZsh, ""},
+		{"Unicode names in arithmetic", "α=1; ((α++)); " + printf + "$((α + 1)) $(($α * (β = 3)))\n", "<3>\n<6>\n", LangZsh, ""},
+		{"Unicode names in declarations", "α+=x; typeset β=4 γ; δ[2]=5; for ε in 1 2; do " + printf + "$ε; done; " + printf + "$α $β $δ[2]\n", "<1>\n<2>\n<x>\n<4>\n<5>\n", LangZsh, ""},
+		{"Unicode names in redirect", "echo no {α}>/dev/null; " + printf + "$+α\n", "no\n<1>\n", LangZsh, ""},
+		{"Unicode names in heredoc", "α=x\ncat <<EOF\n$α ${α}\nEOF\n", "x x\n", LangZsh, ""},
+		{"literal Unicode after dollar", printf + "$α ${a}é\n", "<$α>\n<é>\n", langResolvedVariants &^ LangZsh, ""},
 	} {
 		for lang := range tc.langs.bits() {
 			t.Run(tc.name+"/"+lang.String(), func(t *testing.T) {
@@ -139,7 +166,7 @@ func TestEscapeEdgeRoundTrip(t *testing.T) {
 					if lang == LangZsh && tc.wantZsh != "" {
 						want = tc.wantZsh
 					}
-					usesLiteralCR := strings.Contains(want, "\r") ||
+					usesLiteralCR := strings.Contains(want, "\r") || strings.HasPrefix(tc.name, "bare CR") ||
 						tc.name == "escaped CR in delimiter" || tc.name == "quoted CR in delimiter"
 					if runtime.GOOS == "windows" && lang.in(langBashLike) && usesLiteralCR {
 						t.Skip("Git Bash removes carriage returns while reading source")
@@ -182,6 +209,14 @@ func runEscapeEdgeShell(t *testing.T, lang LangVariant, dir, src string) ([]byte
 	cmd.Dir = dir
 	if shell.cmd == "zsh" {
 		cmd.Env = append(cmd.Environ(), "TMPPREFIX="+filepath.Join(dir, "zsh"))
+		if strings.ContainsFunc(src, func(r rune) bool { return r >= utf8.RuneSelf }) {
+			// Zsh asks the locale which runes can be in a name.
+			locale := "C.UTF-8"
+			if runtime.GOOS == "darwin" {
+				locale = "en_US.UTF-8"
+			}
+			cmd.Env = append(cmd.Env, "LC_ALL="+locale)
+		}
 	}
 	cmd.Stdin = strings.NewReader(src)
 	var stderr bytes.Buffer

@@ -50,19 +50,17 @@ type parenCursor struct {
 	readErr         error
 	readEOF         bool
 	readCRs         uint64
-	unquotedCR      bool
 }
 
 type parenPart struct {
-	node                WordPart
-	err                 error
-	end                 parenCursor
-	tok                 token
-	pos                 Pos
-	peak                int
-	readCRs, keptCRs    uint64
-	unicodeHeredoc      Node
-	unquotedCR, splitCR bool
+	node             WordPart
+	err              error
+	end              parenCursor
+	tok              token
+	pos              Pos
+	peak             int
+	readCRs, keptCRs uint64
+	unicodeHeredoc   Node
 }
 
 func (p *Parser) parenOffset() int64 {
@@ -73,7 +71,7 @@ func (p *Parser) parenCursor() parenCursor {
 	return parenCursor{
 		offs: p.offs, line: p.line, col: p.col, bsp: uint16(p.bsp), size: uint16(len(p.bs)),
 		r: p.r, w: uint8(p.w), crlf: p.crlf, lineStart: p.lineStart, lastBquoteEsc: p.lastBquoteEsc,
-		readErr: p.readErr, readEOF: p.readEOF, readCRs: p.readCRs, unquotedCR: p.unquotedEscapedCR,
+		readErr: p.readErr, readEOF: p.readEOF, readCRs: p.readCRs,
 	}
 }
 
@@ -81,7 +79,7 @@ func (c parenCursor) restore(p *Parser) {
 	p.offs, p.line, p.col, p.bsp = c.offs, c.line, c.col, uint(c.bsp)
 	p.r, p.w, p.crlf, p.lineStart, p.lastBquoteEsc = c.r, int(c.w), c.crlf, c.lineStart, c.lastBquoteEsc
 	p.readErr, p.readEOF = c.readErr, c.readEOF
-	p.readCRs, p.unquotedEscapedCR = c.readCRs, c.unquotedCR
+	p.readCRs = c.readCRs
 	start := c.offs - p.parens.base
 	p.bs = p.parens.data[start : start+int64(c.size)]
 }
@@ -205,15 +203,13 @@ func (p *Parser) reuseParenPart(part parenPart) WordPart {
 		return part.node
 	}
 	p.parenDepth = max(p.parenDepth, p.openNodes+part.peak)
-	readCRs, escapedCR := p.readCRs, p.unquotedEscapedCR
+	readCRs := p.readCRs
 	part.end.restore(p)
 	p.readCRs = readCRs + part.readCRs
-	p.unquotedEscapedCR = escapedCR || part.unquotedCR
 	p.keptCRs += part.keptCRs
 	if p.unicodeHeredoc == nil {
 		p.unicodeHeredoc = part.unicodeHeredoc
 	}
-	p.crSplitHeredoc = part.splitCR
 	p.tok, p.pos = part.tok, part.pos
 	p.next()
 	return part.node
@@ -253,7 +249,7 @@ func (p *Parser) parseUncachedParenPlan(key parenPartKey, plan parenPlan) WordPa
 		p.saveParenPart(key, parenPart{
 			node: node, end: p.parenCursor(), tok: p.tok, pos: p.pos, peak: p.parenDepth - p.openNodes,
 			readCRs: p.readCRs - readCRs, keptCRs: p.keptCRs - keptCRs,
-			unicodeHeredoc: p.unicodeHeredoc, unquotedCR: p.unquotedEscapedCR, splitCR: p.crSplitHeredoc,
+			unicodeHeredoc: p.unicodeHeredoc,
 		})
 	} else if canSave {
 		switch p.err.(type) {

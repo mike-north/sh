@@ -368,16 +368,9 @@ func TestUnicodeHeredocDiscardedCR(t *testing.T) {
 	const delimiter = `$'\u00e9'`
 	const closing = "body\né\necho after\n"
 	const diagnostic = `.*carriage return.*Unicode heredoc.*`
-	// The first two scripts print <CR> followed by "after" or "AFTER"
-	// in Bash 5.3. CR denotes an actual carriage-return byte.
-	//
-	//   printf '%s\n' "printf '<%s>\\n' "$'\r \\' "<<\$'\u00e9'" body é 'echo after' | LC_ALL=C.utf8 /usr/bin/bash
-	//   printf '%s\n' "printf '<%s>\\n' <<\$'\u00e9' "$'\\\r' '# note' body é "printf 'AFTER\n'" | LC_ALL=C.utf8 /usr/bin/bash
+	// The CRs of line endings and discarded comments are not in the tree.
 	for _, tc := range []struct{ name, source string }{
-		{"earlier physical line", "printf '<%s>\\n' \r \\\n<<" + delimiter + "\n" + closing},
-		{"escaped CRLF before a comment", "printf '<%s>\\n' <<" + delimiter + " \\\r\n# note\n" + closing},
 		{"earlier command", "echo earlier\r\ncat <<" + delimiter + "\n" + closing},
-		{"later command", "cat <<" + delimiter + "\n" + closing + "echo \r later\n"},
 		{"later CRLF", "cat <<" + delimiter + "\n" + closing + "echo later\r\n"},
 		{"later discarded comment", "cat <<" + delimiter + "\n" + closing + "# a\rb\n"},
 		{"CR before an attached hash and escape", "cat <<x\r#tag" + delimiter + "\nbody\nx\r#tagé\n"},
@@ -388,6 +381,9 @@ func TestUnicodeHeredocDiscardedCR(t *testing.T) {
 		})
 	}
 
+	// A CR which is a word of its own is an argument, as in Bash 5.3.
+	//
+	//   printf '%s\n' "printf '<%s>\\n' "$'\r \\' "<<\$'\u00e9'" body é 'echo after' | LC_ALL=C.utf8 /usr/bin/bash
 	for _, tc := range []struct{ name, prefix, suffix string }{
 		{"before a continued argument", "printf '<%s>\\n' ", " \\\n before \\\n<<" + delimiter + "\n" + closing},
 		{"before the continued redirect", "printf '<%s>\\n' \\\n before ", " \\\n<<" + delimiter + "\n" + closing},
@@ -405,26 +401,32 @@ func TestUnicodeHeredocDiscardedCR(t *testing.T) {
 				p := NewParser(KeepComments(true))
 				source := tc.prefix + cr.spelling + tc.suffix
 				t.Logf("source: %q", source)
-				_, err := p.Parse(strings.NewReader(source), "")
-				qt.Check(t, qt.ErrorMatches(err, diagnostic))
+				f, err := p.Parse(strings.NewReader(source), "")
+				qt.Assert(t, qt.IsNil(err))
+				crs := 0
+				for _, arg := range f.Stmts[0].Cmd.(*CallExpr).Args {
+					if arg.Lit() == strings.TrimSuffix(cr.spelling, "\n") {
+						crs++
+					}
+				}
+				qt.Check(t, qt.Equals(crs, 1))
 
-				// The same layout without Unicode delimiter decoding is
-				// accepted, including when the parser is reused.
-				ascii := strings.ReplaceAll(strings.ReplaceAll(source, delimiter, "'E'"), "é\n", "E\n")
-				_, err = p.Parse(strings.NewReader(ascii), "")
+				var out strings.Builder
+				qt.Assert(t, qt.IsNil(NewPrinter().Print(&out, f)))
+				_, err = p.Parse(strings.NewReader(out.String()), "")
 				qt.Check(t, qt.IsNil(err))
 			})
 		}
 	}
 
 	t.Run("retained backslash CR in an unquoted word", func(t *testing.T) {
-		// Bash 5.3 prints "<x\ry>\nbody\nafter\n". The parser refuses even
-		// this mid-word backslash-CR, which formatting could preserve.
+		// Bash 5.3 prints "<x\ry>\nbody\nafter\n".
 		//
 		//   printf '%s\n' "printf '<%s>\\n' x"$'\\\r'y "cat <<\$'\u00e9'" body é 'echo after' | LC_ALL=C.utf8 /usr/bin/bash
 		source := "printf '<%s>\\n' x\\\ry\ncat <<" + delimiter + "\n" + closing
-		_, err := NewParser().Parse(strings.NewReader(source), "")
-		qt.Check(t, qt.ErrorMatches(err, `.*unsupported carriage return in input with a Unicode heredoc delimiter \(bare outside quotes or heredoc bodies, or preceded by a backslash outside a CR-preserving literal\)`))
+		f, err := NewParser().Parse(strings.NewReader(source), "")
+		qt.Assert(t, qt.IsNil(err))
+		qt.Check(t, qt.Equals(f.Stmts[0].Cmd.(*CallExpr).Args[2].Lit(), "x\\\ry"))
 	})
 
 	t.Run("preserved CR in another command", func(t *testing.T) {
@@ -688,9 +690,9 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 	// Bash passes the CR to printf as an argument.
 	//
 	//   printf '%s\n' "printf '<%s>\\n' <<\$'\u00e9' "$'\r # note' body é "printf 'AFTER\n'" | LC_ALL=C.utf8 /usr/bin/bash
-	checkSource("CR argument after opener", "printf '<%s>\\n' <<$'\\u00e9' \r # note\nbody\né\nprintf 'AFTER\\n'\n", true)
-	checkSource("CR argument before opener", "printf '<%s>\\n' \r <<$'\\u00e9'\nbody\né\nprintf 'AFTER\\n'\n", true)
-	checkSource("CR argument after later word", "printf '<%s>\\n' <<$'\\u00e9' before \r after\nbody\né\n", true)
+	checkSource("CR argument after opener", "printf '<%s>\\n' <<$'\\u00e9' \r # note\nbody\né\nprintf 'AFTER\\n'\n", false)
+	checkSource("CR argument before opener", "printf '<%s>\\n' \r <<$'\\u00e9'\nbody\né\nprintf 'AFTER\\n'\n", false)
+	checkSource("CR argument after later word", "printf '<%s>\\n' <<$'\\u00e9' before \r after\nbody\né\n", false)
 	checkSource("literal leading dash", "cat << -$'\\u00e9'\nbody\n-é\nprintf 'AFTER\\n'\n", false)
 	for _, escape := range escapes {
 		for _, fragment := range fragments {
@@ -786,6 +788,9 @@ func TestUnicodeHeredocDelimiterRoundTrip(t *testing.T) {
 		for _, tc := range accepted {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
+				if runtime.GOOS == "windows" && strings.HasPrefix(tc.name, "CR argument") {
+					t.Skip("Git Bash removes carriage returns while reading source")
+				}
 				t.Logf("source: %q\nformatted: %q", tc.source, tc.formatted)
 				want := run(t, tc.source)
 				got := run(t, tc.formatted)
@@ -973,7 +978,7 @@ func langErr2(wantErr string, langSets ...LangVariant) func(*fileTestCase) {
 
 var fileTests = []fileTestCase{
 	fileTest(
-		[]string{"", " ", "\t", "\n \n", "\r \r\n"},
+		[]string{"", " ", "\t", "\n \n", " \r\n"},
 		langFile(&File{}),
 	),
 	fileTest(
@@ -1743,6 +1748,10 @@ var fileTests = []fileTestCase{
 	fileTest(
 		[]string{"à=b foo"},
 		langFile(litStmt("à=b", "foo")),
+		langFile(&CallExpr{
+			Assigns: []*Assign{{Name: lit("à"), Value: litWord("b")}},
+			Args:    litWords("foo"),
+		}, LangZsh),
 	),
 	fileTest(
 		[]string{
@@ -3254,10 +3263,16 @@ var fileTests = []fileTestCase{
 			word(lit("$"), lit("àb")),
 			word(lit("$"), lit(",b")),
 		)),
+		langFile(call(
+			word(litParamExp("aàb")),
+			word(litParamExp("àb")),
+			word(lit("$"), lit(",b")),
+		), LangZsh),
 	),
 	fileTest(
 		[]string{"$à", "$\\\nà"},
 		langFile(word(lit("$"), lit("à"))),
+		langFile(litParamExp("à"), LangZsh),
 	),
 	fileTest(
 		[]string{"$foobar", "$foo\\\nbar"},

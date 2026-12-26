@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"unicode"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/fileutil"
 	"mvdan.cc/sh/v3/internal"
@@ -1029,15 +1031,18 @@ func (p *Printer) wordPart(wp, next WordPart) {
 		p.advanceLine(wp.Pos().Line())
 		p.cmdSubst(wp)
 	case *ParamExp:
-		litCont := ";"
+		litCont, nameCont := ";", false
 		if nextLit, ok := next.(*Lit); ok && nextLit.Value != "" {
-			litCont = nextLit.Value[:1]
+			r, size := utf8.DecodeRuneInString(nextLit.Value)
+			litCont = nextLit.Value[:size]
+			nameCont = zshNameRune(r)
 		}
 		if p.minify && !p.keepParamBraces && !wp.Short && wp.simple() {
 			name := wp.Param.Value
 			switch {
 			case len(name) > 1 && !ValidName(name): // ${10}
 			case ValidName(name + litCont): // ${var}cont
+			case nameCont && ValidName(name): // ${var}é, as Zsh would read $varé
 			case p.zshSubscript && litCont == "[": // ${var}[ab], not $var[ab]
 			default:
 				x2 := *wp
@@ -1461,6 +1466,26 @@ func (p *Printer) word(w *Word) {
 	p.wantSpace = spaceRequired
 }
 
+// shellWord prints a word read by the shell grammar outside quotes, which may
+// be the last on its line. A bare CR at its end is escaped, as otherwise
+// the parser would read it back as part of a CRLF line ending.
+func (p *Printer) shellWord(w *Word) {
+	last := len(w.Parts) - 1
+	if last >= 0 {
+		if lit, ok := w.Parts[last].(*Lit); ok {
+			if rest, ok := strings.CutSuffix(lit.Value, "\r"); ok &&
+				(len(rest)-len(strings.TrimRight(rest, `\`)))%2 == 0 {
+				lit2, w2 := *lit, *w
+				lit2.Value = rest + "\\\r"
+				w2.Parts = slices.Clone(w.Parts)
+				w2.Parts[last] = &lit2
+				w = &w2
+			}
+		}
+	}
+	p.word(w)
+}
+
 func (p *Printer) wordJoin(ws []*Word) {
 	anyNewline := false
 	for _, w := range ws {
@@ -1472,7 +1497,7 @@ func (p *Printer) wordJoin(ws []*Word) {
 			p.bslashNewl()
 		}
 		p.spacePad(w.Pos())
-		p.word(w)
+		p.shellWord(w)
 	}
 	if anyNewline {
 		p.decLevel()
@@ -1527,7 +1552,7 @@ func (p *Printer) elemJoin(elems []*ArrayElem, last []Comment) {
 			p.w.WriteByte('=')
 		}
 		if el.Value != nil {
-			p.word(el.Value)
+			p.shellWord(el.Value)
 		}
 		p.comments(left...)
 	}
@@ -1604,7 +1629,7 @@ func (p *Printer) stmtEnd(s *Stmt, startRedirs int) {
 				p.err = p.heredocWord(r)
 			}
 		} else {
-			p.word(r.Word)
+			p.shellWord(r.Word)
 		}
 	}
 	sep := s.Semicolon.IsValid() && s.Semicolon.Line() > p.line && !p.singleLine
@@ -1646,7 +1671,7 @@ func (p *Printer) printRedirsUntil(redirs []*Redirect, startRedirs int, pos Pos)
 		} else {
 			p.wantSpace = spaceRequired
 		}
-		p.word(r.Word)
+		p.shellWord(r.Word)
 		startRedirs++
 	}
 	return startRedirs
@@ -2152,7 +2177,7 @@ func (p *Printer) assigns(assigns []*Assign) {
 			// because that can result in indentation, thus
 			// splitting "foo=bar" into "foo= bar".
 			p.advanceLine(a.Value.Pos().Line())
-			p.word(a.Value)
+			p.shellWord(a.Value)
 		} else if a.Array != nil {
 			p.wantSpace = spaceNotRequired
 			p.w.WriteByte('(')
