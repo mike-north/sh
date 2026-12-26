@@ -129,6 +129,8 @@ func differentialCorpus() []differentialCase {
 		{"review-30b/empty-delimiter", "cat <<-''\n\t\n", ""},
 		{"review-30b/empty-closer-at-eof", "cat <<-''\n\t", ""},
 		{"review-30b/literal-cr-closer", "cat <<'EOF\r'\nbody\nEOF\r\n", ""},
+		{"127/bare-cr-words", differentialPrintf + "p/a\r/q \r \r#c x\r;\n", ""},
+		{"127/bare-cr-before-newline", differentialPrintf + "a\r;\nx=b\r; " + differentialPrintf + "\"$x\"\n", ""},
 		{"review-30b/continued-plain-closer", "cat <<EOF\nbody\nE" + continued + "OF\n", ""},
 		{"review-30b/ordinary-redirect", ": > ordinary\n", ""},
 		{"review-30b/unquoted-eof-crlf", "cat <<EOF\nEOF\r\n", ""},

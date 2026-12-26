@@ -1436,9 +1436,9 @@ var errorCases = []errorCase{
 		langErr("1:6: reached EOF without matching `${` with `}`"),
 	),
 	errCase(
-		"echo ${à}",
+		"echo ${·}",
 		langErr("1:8: invalid parameter name"),
-		langErr("1:8: not a valid parameter expansion operator: `à`", LangZsh), // not great, but seems like an edge case
+		langErr("1:8: not a valid parameter expansion operator: `·`", LangZsh), // not great, but seems like an edge case
 	),
 	errCase(
 		"echo ${1a}",

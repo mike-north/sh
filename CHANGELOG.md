@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.10] - 2026-12-26
+
+- **syntax**
+  - Parse Zsh parameter names with non-ASCII letters and digits in expansions, assignments, arithmetic, and redirections, and keep the braces in `${var}é` when minifying - mike-north/sh-ast#126
+  - Keep a carriage return outside a CRLF line ending as part of an unquoted word, as all shells do, rather than treating it as a blank - mike-north/sh-ast#127
+  - Accept arguments with carriage returns alongside heredocs with Unicode delimiters - mike-north/sh-ast#127
+
 ## [3.14.9] - 2026-12-03
 
 - **syntax**

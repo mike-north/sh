@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"io"
 	"math/bits"
-	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -115,11 +115,6 @@ retry:
 			}
 		case '\r':
 			p.readCRs++
-			if p.r == '\\' && (p.litBs == nil || !p.litKeepCR) {
-				// An escaped CR outside a CR-preserving literal is
-				// unsupported with a Unicode heredoc delimiter.
-				p.unquotedEscapedCR = true
-			}
 			// Keep an escaped CR and the CR of a literal heredoc delimiter.
 			if p.r != '\\' && p.peek() == '\n' && !p.inHeredocBody() {
 				p.crlf = true
@@ -319,25 +314,6 @@ func (p *Parser) scanningHeredocWord() bool {
 	return p.quote == hdocWord && (!p.spaced || p.tok == hdoc || p.tok == dashHdoc)
 }
 
-func (p *Parser) noteSplitHeredocComment(text string) {
-	if p.unicodeHeredoc != nil || !strings.Contains(text, "$'") {
-		return
-	}
-	// The legacy lexer treats a hash after the discarded CR as a comment.
-	// Bash instead includes the hash in the word. Inspect the first word
-	// for a Unicode escape without changing how the original is parsed.
-	probe := NewParser(Variant(p.lang))
-	for w, err := range probe.WordsSeq(strings.NewReader("x#" + text)) {
-		if err == nil {
-			_, _, nonASCIIUnicode, _ := decodeHeredocDelimiter(&Redirect{Op: Hdoc, Word: w}, probe.lang)
-			if nonASCIIUnicode {
-				p.unicodeHeredoc = &Comment{Hash: p.pos}
-			}
-		}
-		break
-	}
-}
-
 // next advances past comments without consuming one native stack frame per
 // comment. Each nextToken step retains the original token and reader behavior.
 func (p *Parser) next() {
@@ -384,14 +360,10 @@ skipSpace:
 			p.tok = _EOF
 			return false
 		case ' ', '\t', '\r', escNewl:
-			if r == '\r' && p.scanningHeredocWord() {
+			if r == '\r' && p.quote&allArithmExpr == 0 {
+				// The CR of a CRLF line ending never gets here. Any other
+				// CR is an ordinary word character in every shell.
 				break skipSpace
-			}
-			switch r {
-			case '\r':
-				p.crSplitHeredoc = p.crSplitHeredoc || p.scanningHeredocWord()
-			case ' ', '\t':
-				p.crSplitHeredoc = false
 			}
 			p.spaced = p.spaced || r != escNewl
 			r = p.rune()
@@ -403,7 +375,6 @@ skipSpace:
 				p.tok, p.val = _LitWord, "\r"
 				return false
 			}
-			p.crSplitHeredoc = false
 			if p.tok == _Newl {
 				// merge consecutive newline tokens
 				r = p.rune()
@@ -432,12 +403,6 @@ skipSpace:
 		}
 	}
 	p.pos = p.nextPos()
-	if p.crSplitHeredoc {
-		switch r {
-		case ';', '&', '|', '(', ')', '<', '>', '`':
-			p.crSplitHeredoc = false
-		}
-	}
 	switch {
 	case p.quote&allRegTokens != 0:
 		switch r {
@@ -482,15 +447,10 @@ skipSpace:
 				}
 				r = p.rune()
 			}
-			if p.keepComments || p.crSplitHeredoc {
+			if p.keepComments {
 				text := p.endLit()
-				if p.crSplitHeredoc {
-					p.noteSplitHeredocComment(text)
-				}
-				if p.keepComments {
-					p.keepCRs(text)
-					*p.curComs = append(*p.curComs, Comment{Hash: p.pos, Text: text})
-				}
+				p.keepCRs(text)
+				*p.curComs = append(*p.curComs, Comment{Hash: p.pos, Text: text})
 			} else {
 				p.litBs = nil
 			}
@@ -615,6 +575,20 @@ func (p *Parser) peek() byte {
 		return utf8.RuneSelf
 	}
 	return p.bs[p.bsp]
+}
+
+// peekRune decodes the rune which starts skip bytes after the current one.
+func (p *Parser) peekRune(skip uint) rune {
+	for p.bsp+skip >= uint(len(p.bs)) || !utf8.FullRune(p.bs[p.bsp+skip:]) {
+		if p.fill() == 0 {
+			break
+		}
+	}
+	if p.bsp+skip >= uint(len(p.bs)) {
+		return runeEOF
+	}
+	r, _ := utf8.DecodeRune(p.bs[p.bsp+skip:])
+	return r
 }
 
 func (p *Parser) peekTwo() (byte, byte) {
@@ -1329,7 +1303,7 @@ func (p *Parser) isLitRedir() bool {
 				name = name[:i]
 			}
 		}
-		return ValidName(string(name))
+		return p.validName(string(name))
 	}
 	return numberLiteral(lit)
 }
@@ -1352,6 +1326,34 @@ func singleRuneParam[T rune | byte](r T) bool {
 
 func paramNameRune[T rune | byte](r T) bool {
 	return asciiLetter(r) || asciiDigit(r) || r == '_'
+}
+
+// zshNameRune reports whether r is a non-ASCII rune which Zsh allows anywhere
+// in a parameter name. Zsh asks the locale's iswalnum, unless its MULTIBYTE
+// option is off or POSIX_IDENTIFIERS is on. We assume the default options and a
+// UTF-8 locale, where iswalnum follows the Unicode Alphabetic property and
+// also accepts non-ASCII decimal digits, even at the start of a name.
+func zshNameRune(r rune) bool {
+	return r >= utf8.RuneSelf && (unicode.IsLetter(r) ||
+		unicode.In(r, unicode.Nd, unicode.Nl, unicode.Other_Alphabetic))
+}
+
+// nameRune is like [paramNameRune], with the non-ASCII names of Zsh.
+func (p *Parser) nameRune(r rune) bool {
+	return paramNameRune(r) || p.lang.in(LangZsh) && zshNameRune(r)
+}
+
+// validName is like [ValidName], with the non-ASCII names of Zsh.
+func (p *Parser) validName(val string) bool {
+	if !p.lang.in(LangZsh) {
+		return ValidName(val)
+	}
+	for i, r := range val {
+		if !p.nameRune(r) || i == 0 && asciiDigit(r) {
+			return false
+		}
+	}
+	return val != ""
 }
 
 // paramNameStartRune reports whether a parameter name can begin with r,
@@ -1436,10 +1438,6 @@ func (p *Parser) advanceLitNone(r rune) {
 loop:
 	for p.newLit(r); r != runeEOF; r = p.rune() {
 		switch r {
-		case '\r':
-			if !p.scanningHeredocWord() {
-				break loop
-			}
 		case ' ', '\t', '\n', '&', '|', ';', ')':
 			break loop
 		case '(':
@@ -1743,7 +1741,7 @@ func (p *Parser) advanceLitRe(r rune) {
 				p.quote = testExpr
 				return
 			}
-		case ' ', '\t', '\r', '\n', ';', '&', '>', '<':
+		case ' ', '\t', '\n', ';', '&', '>', '<':
 			if p.rxOpenParens <= 0 {
 				p.tok, p.val = _LitWord, p.endLit()
 				p.quote = testExpr
